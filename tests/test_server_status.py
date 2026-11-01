@@ -24,7 +24,7 @@ class ServerStatusTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         (self.root / "etc").mkdir()
-        (self.root / "etc/os-release").write_text("ID=ubuntu\n", encoding="utf-8")
+        (self.root / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\n', encoding="utf-8")
 
     def path(self, name: str) -> Path:
         target = self.root / name.lstrip("/")

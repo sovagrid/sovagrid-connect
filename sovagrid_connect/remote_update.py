@@ -32,6 +32,7 @@ import urllib.request
 import urllib.parse
 
 ROOT = Path('/')
+SOVAGRID_PLATFORM_PAIRS = 'ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
 PUBLIC_OWNER = 0
 BROKER_OWNER_GID = 0
 COMPONENTS = {'sovagrid-blueprint', 'sovagrid-hub', 'sovagrid-web', 'sovagrid-agent', 'sovagrid-vpn'}
@@ -1505,7 +1506,12 @@ def restore(folder, state):
 
 def inspect_state():
     refuse_hub_only_layout()
-    if os.geteuid() != 0 or path('/etc/os-release').read_text().find('ID=ubuntu') < 0:
+    release = path('/etc/os-release').read_text(encoding='utf-8')
+    values = dict(line.split('=', 1) for line in release.splitlines()
+                  if '=' in line and not line.startswith('#'))
+    os_id = values.get('ID', '').strip('"\'')
+    version = values.get('VERSION_ID', '').strip('"\'')
+    if os.geteuid() != 0 or (os_id + ':' + version) not in SOVAGRID_PLATFORM_PAIRS.split():
         fail('HOST')
     source = path('/opt/sovagrid-src')
     if source.is_symlink() or not source.is_dir():

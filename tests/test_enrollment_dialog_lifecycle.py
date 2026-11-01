@@ -124,7 +124,7 @@ class Fixture:
                 owner.records[identifier] = self.record
                 self.progress("Проверяем серверы")
                 return {"record": copy.deepcopy(self.record), "platform": {
-                    "ubuntu_version": "24.04", "python_version": "3.12"}, "hub_fingerprint": "SHA256:fixture"}
+                    "ubuntu_version": "24.04", "python_version": "3.12", "systemd_version": "255"}, "hub_fingerprint": "SHA256:fixture"}
 
             def apply(self):
                 self.progress("Ожидаем первое измерение: " + self.record["request_id"])

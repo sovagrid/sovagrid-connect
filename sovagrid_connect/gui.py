@@ -1000,7 +1000,7 @@ class Launcher:
         threading.Thread(target=worker, daemon=True).start()
 
     def _auto_install_and_connect(self, tunnel: Tunnel, source: Path | None) -> None:
-        self.status.set("Подготовка проверенного пакета для пустого Ubuntu-сервера…")
+        self.status.set("Подготовка проверенного пакета для пустого сервера Ubuntu/Debian…")
         self.installing = True
         manager = ServerInstaller(tunnel.options, progress=lambda line: self.events.put(("auto_install_progress", line)))
         self.installer = manager
@@ -1149,7 +1149,7 @@ class Launcher:
         self.install_window = window
         body = ttk.Frame(window, padding=20)
         body.grid(sticky="nsew")
-        ttk.Label(body, text=f"Новый Ubuntu-сервер: {options.host}", font=("TkDefaultFont", 13, "bold")).grid(
+        ttk.Label(body, text=f"Новый сервер Ubuntu/Debian: {options.host}", font=("TkDefaultFont", 13, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 10)
         )
         ttk.Label(
@@ -1259,12 +1259,12 @@ class Launcher:
             local_pinned = (selected is not None and pinned_nearby and
                             Path(selected).resolve() == suggested[0])
             if selected is None:
-                source_detail = "Скачать закреплённый выпуск с GitHub и установить его на новый Ubuntu-сервер от имени root?"
+                source_detail = "Скачать закреплённый выпуск с GitHub и установить его на новый сервер Ubuntu/Debian от имени root?"
             elif local_pinned:
-                source_detail = "Установить проверенный архив рядом с приложением на новый Ubuntu-сервер от имени root?"
+                source_detail = "Установить проверенный архив рядом с приложением на новый сервер Ubuntu/Debian от имени root?"
             else:
                 source_detail = (
-                    "Установить выбранный архив на новый Ubuntu-сервер от имени root? "
+                    "Установить выбранный архив на новый сервер Ubuntu/Debian от имени root? "
                     "Источник архива не закреплён в Connect. Убедитесь, что доверяете его происхождению."
                 )
             if not messagebox.askyesno(
@@ -2045,7 +2045,7 @@ class Launcher:
                     approved = nearby is not None and nearby[1] == _APPROVED_SERVER_SOURCE_SHA256
                     if messagebox.askyesno(
                         "Установить SovaGrid",
-                        "На этом Ubuntu-сервере SovaGrid ещё нет. "
+                        "На этом сервере Ubuntu/Debian SovaGrid ещё нет. "
                         + ("Установить проверенный пакет рядом с приложением" if approved else
                            "Скачать и проверить серверный пакет с GitHub")
                         + " с терминалом, файлами, мониторингом контейнеров и управлением WireGuard, "
@@ -2085,7 +2085,7 @@ class Launcher:
                     )
                 elif server_status.kind == "unsupported":
                     messagebox.showinfo(
-                        "SovaGrid Connect", "Автоматическая установка сервера сейчас поддерживает Ubuntu.",
+                        "SovaGrid Connect", "Автоматическая установка поддерживает Ubuntu 22.04/24.04/26.04 и Debian 12/13.",
                         parent=self.root,
                     )
                 self.disconnect()

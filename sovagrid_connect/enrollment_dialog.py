@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Jigokuraku01
 # Additional author attribution terms: see ATTRIBUTION.md.
-"""Reviewable, resumable GUI for attaching another Ubuntu server to a Hub."""
+"""Reviewable, resumable GUI for attaching another Ubuntu/Debian server to a Hub."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -17,6 +17,7 @@ from .agent_rpc import RPCError
 from .core import ConnectionOptions
 from .enrollment_api import EnrollmentAPIError
 from .enrollment_journal import EnrollmentJournal, EnrollmentJournalError
+from .enrollment_protocol import platform_label
 from .installer import InstallError, nearby_server_bundle
 from .ssh_profiles import OpenSSHProfiles, ProfileImportError
 
@@ -130,7 +131,7 @@ class EnrollmentDialog:
                 button.grid(row=row, column=2, padx=(8, 0), pady=3)
                 self.input_controls.append(button)
         row = 5 + len(definitions)
-        ttk.Label(body, text="Нужен Ubuntu 22.04, 24.04 или 26.04 и root SSH либо sudo без запроса пароля. "
+        ttk.Label(body, text="Нужен Ubuntu 22.04/24.04/26.04 или Debian 12/13 и root SSH либо sudo без запроса пароля. "
                   "SSH-пароль, пароль ключа и подтверждение нового SSH-хоста вводятся в отдельных окнах. "
                   "Новый сервер будет сам поддерживать соединение с Hub после закрытия Connect.", wraplength=660).grid(
             row=row, column=0, columnspan=3, sticky="w", pady=(10, 12))
@@ -434,7 +435,7 @@ class EnrollmentDialog:
                 platform = result["platform"]
                 self._show(f"{record['name']} · {record['target_connection']['user']}@"
                     f"{record['target_connection']['host']}:{record['target_connection']['port']}\n"
-                    f"Ubuntu {platform['ubuntu_version']} · Python {platform['python_version']}\n"
+                    f"{platform_label(platform)} · Python {platform['python_version']}\n"
                     f"Hub: {record['hub_endpoint']['host']}:{record['hub_endpoint']['port']}\n"
                     f"SSH-отпечаток Hub: {result['hub_fingerprint']}\nSHA-256 пакета: {record['bundle']['sha256']}\n"
                     "Будут настроены отдельный Agent, служба постоянного SSH-соединения и ограниченный доступ на Hub. "

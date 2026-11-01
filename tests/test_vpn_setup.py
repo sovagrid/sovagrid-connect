@@ -313,6 +313,34 @@ class VpnSetupTests(unittest.TestCase):
         self.assertFalse(any(" install " in item and "DPkg::Lock::Timeout=30" in item
                              for item in t.calls))
 
+    def test_nftables_platform_response_is_explicit_strict_and_backwards_compatible(self):
+        t = Transport()
+        c = self.controller(t)
+        execute = t._execute
+        identity = {"distribution": "debian", "version": "13"}
+
+        def reply(command, *, timeout):
+            code, raw = execute(command, timeout=timeout)
+            if "DPkg::Lock::Timeout=30" in command:
+                value = json.loads(raw)
+                del value["ubuntu_version"]
+                value.update(identity)
+                raw = json.dumps(value).encode()
+            return code, raw
+
+        t._execute = reply
+        for distribution, version in (("debian", "12"), ("debian", "13"), ("ubuntu", "24.04")):
+            identity.update(distribution=distribution, version=version)
+            state = c.nftables_status()
+            self.assertEqual(state.platform_label, distribution.capitalize() + " " + version)
+        for bad in ({"distribution": "debian", "version": "14"},
+                    {"distribution": "ubuntu", "version": "13"},
+                    {"distribution": "debian", "version": "13", "ubuntu_version": "24.04"}):
+            identity.clear()
+            identity.update(bad)
+            with self.assertRaises(InstallError):
+                c.nftables_status()
+
     def test_amnezia_install_arm_disarm_are_target_bound(self):
         t = Transport()
         t.amnezia_installed = False

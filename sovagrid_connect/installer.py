@@ -55,7 +55,7 @@ _PROGRESS_MARKERS = {
     "SG_INSTALL_STAGE:TRANSFER": "Пакет передан на сервер",
     "SG_INSTALL_STAGE:EXTRACT": "Проверка и распаковка на сервере",
     "SG_INSTALL_STAGE:RUN": "Установка Hub, Agent и компонентов…",
-    "SG_INSTALL_STAGE:DOCKER": "Установка Docker на Ubuntu…",
+    "SG_INSTALL_STAGE:DOCKER": "Установка Docker на Ubuntu/Debian…",
     "SG_INSTALL_STAGE:COMPOSE": "Установка Docker Compose…",
     "SG_INSTALL_STAGE:BUILD": "Сборка и запуск Hub и веб-панели…",
     "SG_INSTALL_STAGE:HEALTH": "Hub и веб-панель отвечают; настройка Agent…",
@@ -98,7 +98,7 @@ _SERVER_TIMER_ACTIONS = frozenset({
 })
 _REFUSALS = {
     "SG_INSTALL_REFUSE:ROOT": "Нужен SSH-вход root или пользователь с правом sudo без запроса пароля. Пароль sudo приложение не запрашивает.",
-    "SG_INSTALL_REFUSE:UBUNTU": "Первая установка сейчас поддерживает только Ubuntu.",
+    "SG_INSTALL_REFUSE:UBUNTU": "Первая установка поддерживает Ubuntu 22.04/24.04/26.04 и Debian 12/13.",
     "SG_INSTALL_REFUSE:EXISTING": (
         "На сервере уже есть SovaGrid или занято его место. Автоматическая первая установка "
         "ничего не меняла. Для проверки нового пакета выберите «Обновить сервер…»."
@@ -138,7 +138,7 @@ _REFUSALS = {
     ),
     "SG_UPDATE_REFUSE:CANDIDATE": "Подготовленный пакет или его содержимое изменились; подготовьте пакет заново.",
     "SG_UPDATE_REFUSE:HASH": "SHA-256 подготовленного пакета не совпал; обновление не началось.",
-    "SG_UPDATE_REFUSE:HOST": "Обновление поддерживается только для Ubuntu с root/sudo SSH-доступом.",
+    "SG_UPDATE_REFUSE:HOST": "Обновление поддерживает Ubuntu 22.04/24.04/26.04 и Debian 12/13 с root/sudo SSH-доступом.",
     "SG_UPDATE_REFUSE:ACTIVE": "Активная установка не имеет проверенного манифеста или признаков управления run.sh.",
     "SG_UPDATE_REFUSE:RESTORE_RECOVERY": "На сервере не завершено восстановление SovaGrid. Сначала продолжите или отмените его, затем повторите обновление.",
     "SG_UPDATE_REFUSE:HUB_ONLY_LAYOUT": "На узле есть отдельный Agent или незавершённое преобразование в собственный Hub. Используйте специальное обновление Hub; полная установка не будет заменена.",
@@ -364,8 +364,14 @@ set -Eeuo pipefail
 umask 077
 if [[ $(id -u) != 0 ]]; then printf 'SG_INSTALL_REFUSE:ROOT\n'; exit 20; fi
 if [[ ! -r /etc/os-release ]]; then printf 'SG_INSTALL_REFUSE:UBUNTU\n'; exit 21; fi
+unset ID VERSION_ID
 . /etc/os-release
-if [[ ${ID:-} != ubuntu ]]; then printf 'SG_INSTALL_REFUSE:UBUNTU\n'; exit 21; fi
+SOVAGRID_PLATFORM_PAIRS='ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
+platform_supported=0
+for supported_pair in $SOVAGRID_PLATFORM_PAIRS; do
+  if [[ ${ID:-}:${VERSION_ID:-} == "$supported_pair" ]]; then platform_supported=1; break; fi
+done
+if [[ $platform_supported != 1 ]]; then printf 'SG_INSTALL_REFUSE:UBUNTU\n'; exit 21; fi
 for path in /opt/sovagrid-src /opt/sovagrid-agent /opt/sovagrid-vpn /etc/sovagrid /etc/sovagrid-hub /var/lib/sovagrid /var/lib/sovagrid-agent /var/lib/sovagrid-first-install; do
   if [[ -e $path || -L $path ]]; then printf 'SG_INSTALL_REFUSE:EXISTING\n'; exit 22; fi
 done
@@ -429,7 +435,7 @@ mv -T -- "$stage" /opt/sovagrid-src
 printf 'SG_INSTALL_STAGE:RUN\n'
 SOVAGRID_INSTALLATION_LOCK_FD=6 bash /opt/sovagrid-src/sovagrid-blueprint/run.sh "$@" 2>&1 | while IFS= read -r line; do
   case "$line" in
-    'SovaGrid: installing Docker from Ubuntu packages') printf 'SG_INSTALL_STAGE:DOCKER\n' ;;
+    'SovaGrid: installing Docker from Ubuntu packages'|'SovaGrid: installing Docker from Debian packages') printf 'SG_INSTALL_STAGE:DOCKER\n' ;;
     'SovaGrid: installing the Docker Compose plugin') printf 'SG_INSTALL_STAGE:COMPOSE\n' ;;
     'SovaGrid: building and starting only SovaGrid Hub and Web') printf 'SG_INSTALL_STAGE:BUILD\n' ;;
     'SovaGrid: Hub and Web health checks passed on loopback; no public ports were opened') printf 'SG_INSTALL_STAGE:HEALTH\n' ;;
@@ -554,8 +560,14 @@ umask 077
 refuse() { printf 'SG_INSTALL_REFUSE:%s\n' "$1"; exit 30; }
 [[ $(id -u) == 0 ]] || refuse ROOT
 [[ -r /etc/os-release ]] || refuse UBUNTU
+unset ID VERSION_ID
 . /etc/os-release
-[[ ${ID:-} == ubuntu ]] || refuse UBUNTU
+SOVAGRID_PLATFORM_PAIRS='ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
+platform_supported=0
+for supported_pair in $SOVAGRID_PLATFORM_PAIRS; do
+  if [[ ${ID:-}:${VERSION_ID:-} == "$supported_pair" ]]; then platform_supported=1; break; fi
+done
+[[ $platform_supported == 1 ]] || refuse UBUNTU
 source_root=/opt/sovagrid-src
 for path in /opt "$source_root" "$source_root/sovagrid-blueprint" "$source_root/sovagrid-hub" "$source_root/sovagrid-web" "$source_root/sovagrid-agent" "$source_root/sovagrid-vpn"; do
   [[ -d $path && ! -L $path && $(stat -c %u "$path") == 0 ]] || refuse SOURCE
@@ -701,7 +713,7 @@ done
 printf 'SG_INSTALL_STAGE:RUN\n'
 bash /opt/sovagrid-src/sovagrid-blueprint/run.sh "$@" 2>&1 | while IFS= read -r line; do
   case "$line" in
-    'SovaGrid: installing Docker from Ubuntu packages') printf 'SG_INSTALL_STAGE:DOCKER\n' ;;
+    'SovaGrid: installing Docker from Ubuntu packages'|'SovaGrid: installing Docker from Debian packages') printf 'SG_INSTALL_STAGE:DOCKER\n' ;;
     'SovaGrid: installing the Docker Compose plugin') printf 'SG_INSTALL_STAGE:COMPOSE\n' ;;
     'SovaGrid: building and starting only SovaGrid Hub and Web') printf 'SG_INSTALL_STAGE:BUILD\n' ;;
     'SovaGrid: Hub and Web health checks passed on loopback; no public ports were opened') printf 'SG_INSTALL_STAGE:HEALTH\n' ;;
@@ -1004,7 +1016,7 @@ class ServerInstaller:
                             raise InstallError("В пакете нет компонента защищённого просмотра журналов")
             self._progress(f"Пакет проверен: {summary.files} файлов, {summary.size // 1024} КиБ")
             with self._session() as (config, helper):
-                self._progress("Проверка Ubuntu и прав администратора по SSH…")
+                self._progress("Проверка Ubuntu/Debian и прав администратора по SSH…")
                 preflight = self._ssh(config, helper, _PREFLIGHT_COMMAND)
                 markers = self._read_markers(preflight, timeout=180)
                 if preflight.returncode != 0 or _PREFLIGHT_OK not in markers:

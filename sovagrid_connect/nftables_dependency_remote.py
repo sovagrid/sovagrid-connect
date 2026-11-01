@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Jigokuraku01
 # Additional author attribution terms: see ATTRIBUTION.md.
-"""Fixed Ubuntu apt dependency helper; never invokes nft or systemctl mutations."""
+"""Fixed Ubuntu/Debian apt helper; never invokes nft or systemctl mutations."""
 
 SCRIPT = r'''
 import hashlib, json, os, pathlib, re, stat, subprocess, sys
 
 SHA = re.compile(r'[0-9a-f]{64}\Z')
-VERSIONS = {'22.04', '24.04', '26.04'}
+SOVAGRID_PLATFORM_PAIRS = 'ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
 APT = '/usr/bin/apt-get'
 DPKG = '/usr/bin/dpkg-query'
 SYSTEMCTL = '/usr/bin/systemctl'
@@ -52,12 +52,13 @@ def release():
                   if '=' in line and not line.startswith('#'))
     os_id = values.get('ID', '').strip('"\'')
     version = values.get('VERSION_ID', '').strip('"\'')
-    need(os_id == 'ubuntu' and version in VERSIONS, 'UNSUPPORTED_OS')
-    return version
+    need((os_id + ':' + version) in SOVAGRID_PLATFORM_PAIRS.split(), 'UNSUPPORTED_OS')
+    return ({'ubuntu_version': version} if os_id == 'ubuntu' else
+            {'distribution': os_id, 'version': version})
 
 def status():
     need(os.geteuid() == 0 and sys.platform == 'linux', 'ROOT_REQUIRED')
-    version = release()
+    identity = release()
     for tool in (APT, DPKG, SYSTEMCTL):
         executable(tool)
     package = run([DPKG, '-W', '-f=${db:Status-Status}', 'nftables'], 10)
@@ -78,7 +79,7 @@ def status():
              'NFT_UNAVAILABLE')
     enabled = service_state('is-enabled')
     active = service_state('is-active')
-    snapshot = {'ubuntu_version': version, 'package': package_state,
+    snapshot = {**identity, 'package': package_state,
                 'nft_version': nft_version, 'service_enabled': enabled,
                 'service_active': active}
     revision = hashlib.sha256(json.dumps(snapshot, sort_keys=True,
@@ -95,7 +96,7 @@ def install(expected):
          before['service_enabled'] == 'not-found' and
          before['service_active'] in ('inactive', 'not-found', 'unknown'),
          'PACKAGE_STATE_UNSAFE')
-    # Ubuntu ships nftables.service disabled by default. We never call
+    # Supported APT platforms ship nftables.service disabled by default. We never call
     # systemctl enable/start, nor execute nft with a ruleset.
     for argv, timeout in (([APT, '-o', 'DPkg::Lock::Timeout=30', 'update'], 240),
                           ([APT, '-o', 'DPkg::Lock::Timeout=30', 'install', '-y',

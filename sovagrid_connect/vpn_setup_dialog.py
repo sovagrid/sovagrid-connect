@@ -194,7 +194,7 @@ class RoutingDialog(_Dialog):
             return
         selected = self.name.get()
         self._invalidate()
-        self.status.set("Проверяем Ubuntu, nftables, инстансы и состояние маршрута…")
+        self.status.set("Проверяем Ubuntu/Debian, nftables, инстансы и состояние маршрута…")
         controller = self._controller()
         def operation():
             names = controller.instances()
@@ -209,7 +209,7 @@ class RoutingDialog(_Dialog):
         if self.busy or dependency is None or dependency.nft_version is not None:
             return
         if not messagebox.askyesno("Установить nftables?",
-                                   f"Ubuntu {dependency.ubuntu_version}. Через APT обновить список пакетов "
+                                   f"{dependency.platform_label}. Через APT обновить список пакетов "
                                    "и установить nftables без дополнительных рекомендуемых пакетов? "
                                    "Этот шаг не включает nftables.service и не записывает правила firewall. "
                                    "После установки мастер проверит версию nft и выключенное состояние службы.",
@@ -256,7 +256,7 @@ class RoutingDialog(_Dialog):
             self.dependency = dependency
             self.name.set(state.name if state else names[0] if names else "")
             if dependency.nft_version is None:
-                self._show(f"Ubuntu {dependency.ubuntu_version}. Пакет nftables отсутствует. "
+                self._show(f"{dependency.platform_label}. Пакет nftables отсутствует. "
                            "Нажмите «Установить nftables», затем проверьте маршрут.")
                 self.status.set("Для полного маршрута сначала установите nftables.")
                 return

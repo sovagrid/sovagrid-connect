@@ -18,7 +18,7 @@ STATUS_MARKER = re.compile(r"SG_STATUS_V1:(managed|agent_only|missing|conflict|u
 
 # No untrusted values enter this command. A non-root account may perform the
 # read-only inventory with passwordless sudo; without it the result is unknown.
-# The later installer has its own root, Ubuntu and empty-host preflight.
+# The later installer has its own root, supported-OS and empty-host preflight.
 STATUS_COMMAND = (
     "sh -c '"
     "if ! command -v python3 >/dev/null 2>&1; then printf \"SG_STATUS_V1:unsupported\\n\"; exit 0; fi; "
@@ -277,6 +277,7 @@ import subprocess
 import sys
 ''' + _MANAGED_VPN_SOURCE_CHECK + r'''
 root = Path(sys.argv[1]) if len(sys.argv) == 2 else Path('/')
+SOVAGRID_PLATFORM_PAIRS = 'ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
 
 def node(path):
     target = root / path.lstrip('/')
@@ -308,7 +309,9 @@ try:
         result('unsupported')
     raw = release.read_text(encoding='utf-8')[:8192]
     values = dict(line.split('=', 1) for line in raw.splitlines() if '=' in line and not line.startswith('#'))
-    if values.get('ID', '').strip('"\'') != 'ubuntu':
+    os_id = values.get('ID', '').strip('"\'')
+    version = values.get('VERSION_ID', '').strip('"\'')
+    if (os_id + ':' + version) not in SOVAGRID_PLATFORM_PAIRS.split():
         result('unsupported')
     full = directory('/opt/sovagrid-src') and regular('/opt/sovagrid-src/sovagrid-bundle.json') and \
         regular('/var/lib/sovagrid/.managed-by-run-sh')

@@ -23,6 +23,7 @@ from .vpn_setup_remote import SCRIPT
 
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
+SOVAGRID_PLATFORM_PAIRS = 'ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
 INSTANCE = re.compile(r"[a-z][a-z0-9-]{1,31}\Z")
 TARGETS = ("awg2", "wireguard")
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}\Z")
@@ -93,11 +94,16 @@ class NftablesState:
     options: ConnectionOptions
     manifest_sha256: str
     revision: str
-    ubuntu_version: str
+    distribution: str
+    version: str
     package: str
     nft_version: str | None
     service_enabled: str
     service_active: str
+
+    @property
+    def platform_label(self) -> str:
+        return {"ubuntu": "Ubuntu", "debian": "Debian"}[self.distribution] + " " + self.version
 
 
 @dataclass(frozen=True)
@@ -292,7 +298,7 @@ class VpnSetupController(ApprovedManifestMixin):
         value = _object(raw, maximum=4096)
         if code != 0 or value.get("ok") is not True:
             reasons = {
-                "UNSUPPORTED_OS": "Автоматическая установка nftables поддерживает Ubuntu 22.04/24.04/26.04.",
+                "UNSUPPORTED_OS": "Автоматическая установка nftables поддерживает Ubuntu 22.04/24.04/26.04 и Debian 12/13.",
                 "PACKAGE_STATE_UNSAFE": "Состояние пакета или nftables.service необычно; установка остановлена.",
                 "STATE_CHANGED": "Пакеты или состояние службы изменились. Повторите проверку.",
                 "APT_FAILED": "APT не смог установить nftables. Пакеты могли измениться; проверьте сервер.",
@@ -302,11 +308,18 @@ class VpnSetupController(ApprovedManifestMixin):
             }
             reason = value.get("error") if isinstance(value.get("error"), str) else ""
             raise InstallError(reasons.get(reason, "Не удалось подтвердить безопасную установку nftables."))
-        keys = {"ok", "protocol", "state_revision", "ubuntu_version", "package",
+        keys = {"ok", "protocol", "state_revision", "package",
                 "nft_version", "service_enabled", "service_active"}
-        if (set(value) != keys or type(value["protocol"]) is not int or value["protocol"] != 1 or
+        if set(value) == keys | {"ubuntu_version"}:
+            distribution, version = "ubuntu", value["ubuntu_version"]
+        elif set(value) == keys | {"distribution", "version"}:
+            distribution, version = value["distribution"], value["version"]
+        else:
+            raise InstallError("Сервер прислал неверное состояние nftables")
+        if (not isinstance(distribution, str) or not isinstance(version, str) or
+                (distribution + ':' + version) not in SOVAGRID_PLATFORM_PAIRS.split() or
+                type(value["protocol"]) is not int or value["protocol"] != 1 or
                 not isinstance(value["state_revision"], str) or SHA.fullmatch(value["state_revision"]) is None or
-                value["ubuntu_version"] not in ("22.04", "24.04", "26.04") or
                 value["package"] not in ("absent", "not-installed", "installed") or
                 value["service_enabled"] not in ("not-found", "disabled", "enabled", "masked", "static") or
                 value["service_active"] not in ("inactive", "not-found", "unknown", "active", "failed") or
@@ -316,7 +329,7 @@ class VpnSetupController(ApprovedManifestMixin):
                     len(value["nft_version"]) > 128))):
             raise InstallError("Сервер прислал неверное состояние nftables")
         return NftablesState(self.options, self.manifest, value["state_revision"],
-                             value["ubuntu_version"], value["package"], value["nft_version"],
+                             distribution, version, value["package"], value["nft_version"],
                              value["service_enabled"], value["service_active"])
 
     def nftables_status(self) -> NftablesState:

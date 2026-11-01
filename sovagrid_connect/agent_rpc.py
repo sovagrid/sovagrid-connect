@@ -27,7 +27,7 @@ import uuid
 from .core import ConnectionOptions
 from .installer import InstallError, ServerInstaller, _snapshot_with_digest
 from .enrollment_protocol import (ACTIONS, FEATURE_ACTIONS, ERROR_MESSAGES, MAX_RPC, HelperError, ProtocolError,
-    decode_reply, validate_request, validate_stage_descriptor)
+    decode_reply, validate_platform, validate_request, validate_stage_descriptor)
 
 LOCAL_ERRORS = {
     "INVALID_REPLY": "Не удалось подтвердить ответ установщика. Проверьте состояние перед повтором.",
@@ -262,6 +262,7 @@ def installed_target(caller_manifest=None):
 
 _PREFLIGHT = r'''
 import json,os,platform,subprocess,sys
+SOVAGRID_PLATFORM_PAIRS = 'ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
 try:
     if sys.version_info<(3,10): raise ValueError('platform')
     values={}
@@ -269,7 +270,7 @@ try:
         for line in stream:
             key,sep,value=line.strip().partition('=')
             if sep: values[key]=value.strip('"')
-    if values.get('ID')!='ubuntu' or values.get('VERSION_ID') not in ('22.04','24.04','26.04'): raise ValueError('platform')
+    if (values.get('ID','')+':'+values.get('VERSION_ID','')) not in SOVAGRID_PLATFORM_PAIRS.split(): raise ValueError('platform')
     if not os.path.isdir('/run/systemd/system'): raise ValueError('systemd')
     child=subprocess.Popen(['/usr/bin/systemctl','--version'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
     try: data=child.stdout.read(256)
@@ -278,7 +279,9 @@ try:
         child.wait(timeout=5); child.stdout.close()
     version=data.decode('ascii').splitlines()[0].split()[1]
     if int(version.split('.')[0])<247: raise ValueError('systemd')
-    result={'protocol':1,'ok':True,'euid':os.geteuid(),'ubuntu_version':values['VERSION_ID'],'python_version':platform.python_version(),'systemd_version':version}
+    identity=({'ubuntu_version':values['VERSION_ID']} if values['ID']=='ubuntu' else
+              {'distribution':values['ID'],'version':values['VERSION_ID']})
+    result={'protocol':1,'ok':True,'euid':os.geteuid(),**identity,'python_version':platform.python_version(),'systemd_version':version.split('.')[0]}
 except ValueError as error:
     result={'protocol':1,'ok':False,'error':'UNSUPPORTED_SYSTEMD' if str(error)=='systemd' else 'UNSUPPORTED_PLATFORM'}
 except Exception:
@@ -592,18 +595,16 @@ class AgentRPC:
 
     def preflight(self):
         with self._operation():
-            self._progress("Проверка Ubuntu, Python и прав установки по SSH…")
+            self._progress("Проверка Ubuntu/Debian, Python и прав установки по SSH…")
             def probe(prefix):
                 raw, code = self._exchange(_PREFLIGHT, (), self._timeouts["preflight"], prefix=prefix)
                 value = self._public(raw, code)
-                expected = {"protocol", "ok", "euid", "ubuntu_version", "python_version", "systemd_version"}
-                if set(value) != expected or type(value["euid"]) is not int or not 0 <= value["euid"] <= 2**31 - 1:
+                if type(value.get("euid")) is not int or not 0 <= value["euid"] <= 2**31 - 1:
                     raise RPCError("INVALID_REPLY")
-                if any(not isinstance(value[key], str) or not 1 <= len(value[key]) <= 64 or not value[key].isprintable() for key in
-                       ("ubuntu_version", "python_version", "systemd_version")):
-                    raise RPCError("INVALID_REPLY")
-                if value["ubuntu_version"] not in ("22.04", "24.04", "26.04"):
-                    raise RPCError("UNSUPPORTED_PLATFORM")
+                try:
+                    validate_platform({key: item for key, item in value.items() if key not in {"protocol", "ok", "euid"}})
+                except ProtocolError:
+                    raise RPCError("INVALID_REPLY") from None
                 return value
             value = probe("")
             prefix = ""
