@@ -16,6 +16,7 @@ from typing import Callable
 from .approved_manifest import ApprovedManifestMixin
 from .core import ConnectionOptions
 from .installer import InstallError
+from .enrollment_protocol import ProtocolError, validate_platform_identity
 from .local_operations import _unique
 from .nftables_dependency_remote import SCRIPT as NFT_DEPENDENCY_SCRIPT
 from .promotion import PromotionController
@@ -23,7 +24,6 @@ from .vpn_setup_remote import SCRIPT
 
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
-SOVAGRID_PLATFORM_PAIRS = 'ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
 INSTANCE = re.compile(r"[a-z][a-z0-9-]{1,31}\Z")
 TARGETS = ("awg2", "wireguard")
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}\Z")
@@ -103,7 +103,8 @@ class NftablesState:
 
     @property
     def platform_label(self) -> str:
-        return {"ubuntu": "Ubuntu", "debian": "Debian"}[self.distribution] + " " + self.version
+        return {"ubuntu": "Ubuntu", "debian": "Debian", "arch": "Arch Linux", "fedora": "Fedora",
+                "linux": "Linux"}.get(self.distribution, self.distribution) + " " + self.version
 
 
 @dataclass(frozen=True)
@@ -298,7 +299,8 @@ class VpnSetupController(ApprovedManifestMixin):
         value = _object(raw, maximum=4096)
         if code != 0 or value.get("ok") is not True:
             reasons = {
-                "UNSUPPORTED_OS": "Автоматическая установка nftables поддерживает Ubuntu 22.04/24.04/26.04 и Debian 12/13.",
+                "UNSUPPORTED_OS": "Нужен Linux с Python 3.10 или новее и работающим systemd 247 или новее.",
+                "UNSUPPORTED_DEPENDENCIES": "Установите nftables пакетным менеджером сервера и повторите проверку.",
                 "PACKAGE_STATE_UNSAFE": "Состояние пакета или nftables.service необычно; установка остановлена.",
                 "STATE_CHANGED": "Пакеты или состояние службы изменились. Повторите проверку.",
                 "APT_FAILED": "APT не смог установить nftables. Пакеты могли измениться; проверьте сервер.",
@@ -316,9 +318,11 @@ class VpnSetupController(ApprovedManifestMixin):
             distribution, version = value["distribution"], value["version"]
         else:
             raise InstallError("Сервер прислал неверное состояние nftables")
-        if (not isinstance(distribution, str) or not isinstance(version, str) or
-                (distribution + ':' + version) not in SOVAGRID_PLATFORM_PAIRS.split() or
-                type(value["protocol"]) is not int or value["protocol"] != 1 or
+        try:
+            validate_platform_identity(distribution, version)
+        except ProtocolError:
+            raise InstallError("Сервер прислал неверное состояние nftables") from None
+        if (type(value["protocol"]) is not int or value["protocol"] != 1 or
                 not isinstance(value["state_revision"], str) or SHA.fullmatch(value["state_revision"]) is None or
                 value["package"] not in ("absent", "not-installed", "installed") or
                 value["service_enabled"] not in ("not-found", "disabled", "enabled", "masked", "static") or

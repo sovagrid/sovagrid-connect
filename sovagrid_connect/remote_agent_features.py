@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Jigokuraku01
 # Additional author attribution terms: see ATTRIBUTION.md.
-"""Reviewed, recoverable feature changes on a separately enrolled Ubuntu/Debian Agent."""
+"""Reviewed, recoverable feature changes on a separately enrolled Linux Agent."""
 from __future__ import annotations
 
 from contextlib import contextmanager

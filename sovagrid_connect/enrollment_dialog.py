@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Jigokuraku01
 # Additional author attribution terms: see ATTRIBUTION.md.
-"""Reviewable, resumable GUI for attaching another Ubuntu/Debian server to a Hub."""
+"""Reviewable, resumable GUI for attaching another Linux server to a Hub."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -131,7 +131,7 @@ class EnrollmentDialog:
                 button.grid(row=row, column=2, padx=(8, 0), pady=3)
                 self.input_controls.append(button)
         row = 5 + len(definitions)
-        ttk.Label(body, text="Нужен Ubuntu 22.04/24.04/26.04 или Debian 12/13 и root SSH либо sudo без запроса пароля. "
+        ttk.Label(body, text="Нужен Linux с Python 3.10+, systemd 247+ и root SSH либо sudo без запроса пароля. "
                   "SSH-пароль, пароль ключа и подтверждение нового SSH-хоста вводятся в отдельных окнах. "
                   "Новый сервер будет сам поддерживать соединение с Hub после закрытия Connect.", wraplength=660).grid(
             row=row, column=0, columnspan=3, sticky="w", pady=(10, 12))

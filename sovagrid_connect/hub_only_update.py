@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Jigokuraku01
 # Additional author attribution terms: see ATTRIBUTION.md.
-"""Review-first SSH update of a promoted Hub-only Ubuntu/Debian host.
+"""Review-first SSH update of a promoted Hub-only Linux host.
 
 The first update uses the helper in an exact approved bundle. Fixed client
 code verifies the remote archive and extracted Git source bytes before that

@@ -329,12 +329,12 @@ class VpnSetupTests(unittest.TestCase):
             return code, raw
 
         t._execute = reply
-        for distribution, version in (("debian", "12"), ("debian", "13"), ("ubuntu", "24.04")):
+        for distribution, version in (("debian", "12"), ("fedora", "44"), ("ubuntu", "24.04")):
             identity.update(distribution=distribution, version=version)
             state = c.nftables_status()
             self.assertEqual(state.platform_label, distribution.capitalize() + " " + version)
-        for bad in ({"distribution": "debian", "version": "14"},
-                    {"distribution": "ubuntu", "version": "13"},
+        for bad in ({"distribution": "bad distro", "version": "14"},
+                    {"distribution": "ubuntu", "version": "../13"},
                     {"distribution": "debian", "version": "13", "ubuntu_version": "24.04"}):
             identity.clear()
             identity.update(bad)

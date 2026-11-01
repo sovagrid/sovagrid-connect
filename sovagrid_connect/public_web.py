@@ -17,6 +17,7 @@ DEFAULT_PANEL_PATH = "/sovagrid/monitoring/"
 ROOT_BEHAVIORS = frozenset(("untouched", "panel", "redirect", "not_found"))
 _PANEL_PATH = re.compile(r"/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/){1,3}\Z")
 ERRORS = {
+    "UNSUPPORTED_DEPENDENCIES": "На сервере отсутствуют необходимые зависимости; установите их пакетным менеджером сервера.",
     "INVALID_REQUEST": "Проверьте IP или домен без протокола и порта, а путь панели укажите отдельно в виде /sovagrid/monitoring/.",
     "UNMANAGED": "Нужна исправная установка SovaGrid под управлением установщика.",
     "SOURCE_UNTRUSTED": "Не удалось подтвердить HTTPS-установщик. Обновите Hub проверенным серверным пакетом.",
@@ -32,7 +33,7 @@ ERRORS = {
     "PUBLIC_UNHEALTHY": "Не удалось подтвердить публичную панель и сертификат. Проверьте DNS и доступность портов 80 и 443.",
     "ROLLBACK_FAILED": "Не удалось подтвердить восстановление Web. Повторите проверку перед дальнейшими действиями.",
     "ROOT_REQUIRED": "Нужен SSH-вход root или пользователь с sudo без запроса пароля.",
-    "UNSUPPORTED_PLATFORM": "Нужен Ubuntu 22.04/24.04/26.04 или Debian 12/13 с Python 3.10 или новее.",
+    "UNSUPPORTED_PLATFORM": "Нужен Linux с Python 3.10 или новее, работающим systemd 247 или новее и доступным /proc.",
     "UNSUPPORTED_SYSTEMD": "На сервере недоступна необходимая служба systemd.",
     "INVALID_REPLY": "Не удалось подтвердить ответ сервера. Повторите проверку HTTPS.",
     "SSH_FAILED": "SSH-соединение не подтвердило действие. Повторите проверку состояния.",

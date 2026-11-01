@@ -261,27 +261,39 @@ def installed_target(caller_manifest=None):
 '''
 
 _PREFLIGHT = r'''
-import json,os,platform,subprocess,sys
-SOVAGRID_PLATFORM_PAIRS = 'ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
+import json,os,platform,re,subprocess,sys
+SOVAGRID_MIN_PYTHON = '3.10'
+SOVAGRID_MIN_SYSTEMD = '247'
 try:
-    if sys.version_info<(3,10): raise ValueError('platform')
-    values={}
-    with open('/usr/lib/os-release',encoding='utf-8') as stream:
-        for line in stream:
-            key,sep,value=line.strip().partition('=')
-            if sep: values[key]=value.strip('"')
-    if (values.get('ID','')+':'+values.get('VERSION_ID','')) not in SOVAGRID_PLATFORM_PAIRS.split(): raise ValueError('platform')
+    if sys.platform!='linux' or sys.version_info<tuple(map(int,SOVAGRID_MIN_PYTHON.split('.'))) or not os.path.isdir('/proc/self'): raise ValueError('platform')
     if not os.path.isdir('/run/systemd/system'): raise ValueError('systemd')
-    child=subprocess.Popen(['/usr/bin/systemctl','--version'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    values={}
+    for name in ('/usr/lib/os-release','/etc/os-release'):
+        try:
+            with open(name,encoding='utf-8') as stream: raw=stream.read(8193)
+            if len(raw)>8192: continue
+        except (OSError,UnicodeError): continue
+        for line in raw.splitlines():
+            key,sep,value=line.partition('=')
+            if sep: values[key]=value.strip('"\'')
+        break
+    distribution=values.get('ID','linux')
+    if re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',distribution) is None: distribution='linux'
+    release=values.get('VERSION_ID','rolling' if distribution=='arch' else 'unknown')
+    if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}',release) is None: release='unknown'
+    child=subprocess.Popen(['/usr/bin/systemctl','show','--property=Version','--value'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
     try: data=child.stdout.read(256)
     finally:
         if child.poll() is None: child.kill()
-        child.wait(timeout=5); child.stdout.close()
-    version=data.decode('ascii').splitlines()[0].split()[1]
-    if int(version.split('.')[0])<247: raise ValueError('systemd')
-    identity=({'ubuntu_version':values['VERSION_ID']} if values['ID']=='ubuntu' else
-              {'distribution':values['ID'],'version':values['VERSION_ID']})
-    result={'protocol':1,'ok':True,'euid':os.geteuid(),**identity,'python_version':platform.python_version(),'systemd_version':version.split('.')[0]}
+        exit_status=child.wait(timeout=5); child.stdout.close()
+    match=re.match(rb'([0-9]+)',data)
+    if exit_status != 0 or match is None or int(match.group(1))<int(SOVAGRID_MIN_SYSTEMD): raise ValueError('systemd')
+    version=match.group(1).decode('ascii')
+    active=subprocess.run(['/usr/bin/systemctl','is-system-running'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,check=False)
+    if active.returncode not in (0,1) or active.stdout.strip() not in (b'running',b'degraded'): raise ValueError('systemd')
+    identity=({'ubuntu_version':release} if distribution=='ubuntu' else
+              {'distribution':distribution,'version':release})
+    result={'protocol':1,'ok':True,'euid':os.geteuid(),**identity,'python_version':platform.python_version(),'systemd_version':version}
 except ValueError as error:
     result={'protocol':1,'ok':False,'error':'UNSUPPORTED_SYSTEMD' if str(error)=='systemd' else 'UNSUPPORTED_PLATFORM'}
 except Exception:
@@ -595,7 +607,7 @@ class AgentRPC:
 
     def preflight(self):
         with self._operation():
-            self._progress("Проверка Ubuntu/Debian, Python и прав установки по SSH…")
+            self._progress("Проверка Linux, Python, systemd и прав установки по SSH…")
             def probe(prefix):
                 raw, code = self._exchange(_PREFLIGHT, (), self._timeouts["preflight"], prefix=prefix)
                 value = self._public(raw, code)

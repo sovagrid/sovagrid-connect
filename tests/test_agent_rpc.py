@@ -127,12 +127,12 @@ class RPCProcessTests(unittest.TestCase):
     def test_preflight_accepts_explicit_os_identity_and_rejects_masquerading(self):
         base = {'protocol': 1, 'ok': True, 'euid': 0,
                 'python_version': '3.12.3', 'systemd_version': '257'}
-        for distribution, version in (('debian', '12'), ('debian', '13'), ('ubuntu', '24.04')):
+        for distribution, version in (('debian', '12'), ('fedora', '44'), ('arch', 'rolling'), ('ubuntu', '24.04')):
             reply = dict(base, distribution=distribution, version=version)
             self.update(mode='raw', raw=json.dumps(reply))
             self.assertEqual(self.rpc().preflight(), reply)
-        for reply in (dict(base, ubuntu_version='12'), dict(base, distribution='ubuntu', version='13'),
-                      dict(base, distribution='debian', version='14'),
+        for reply in (dict(base, ubuntu_version='../unsafe'), dict(base, distribution='bad distro', version='13'),
+                      dict(base, distribution='debian', version=True),
                       dict(base, distribution='debian', version='13', extra='canary'),
                       dict(base, distribution='debian', version='13', python_version='3.9'),
                       dict(base, distribution='debian', version='13', systemd_version='246')):

@@ -194,7 +194,7 @@ class RoutingDialog(_Dialog):
             return
         selected = self.name.get()
         self._invalidate()
-        self.status.set("Проверяем Ubuntu/Debian, nftables, инстансы и состояние маршрута…")
+        self.status.set("Проверяем Linux, nftables, инстансы и состояние маршрута…")
         controller = self._controller()
         def operation():
             names = controller.instances()

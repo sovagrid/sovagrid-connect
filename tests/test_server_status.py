@@ -24,6 +24,8 @@ class ServerStatusTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         (self.root / "etc").mkdir()
+        (self.root / "proc/self").mkdir(parents=True)
+        (self.root / "run/systemd/system").mkdir(parents=True)
         (self.root / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\n', encoding="utf-8")
 
     def path(self, name: str) -> Path:
@@ -33,7 +35,10 @@ class ServerStatusTests(unittest.TestCase):
 
     def classify(self) -> str:
         result = subprocess.run(
-            [sys.executable, "-", str(self.root)], input=STATUS_SCRIPT,
+            [sys.executable, "-B", "-", str(self.root)], input=(
+                "import sys, subprocess\nfrom types import SimpleNamespace\nsys.platform='linux'\n"
+                "subprocess.run=lambda argv,**kw: SimpleNamespace(returncode=0,stdout=b'running\\n' if 'is-system-running' in argv else b'257\\n')\n"
+                + STATUS_SCRIPT),
             text=True, capture_output=True, timeout=5, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -75,7 +80,7 @@ class ServerStatusTests(unittest.TestCase):
         self.assertEqual(self.classify(), "SG_STATUS_V1:conflict")
 
     def test_unsupported_and_malformed_responses_never_install(self) -> None:
-        (self.root / "etc/os-release").write_text("ID=debian\n", encoding="utf-8")
+        (self.root / "run/systemd/system").rmdir()
         self.assertEqual(self.classify(), "SG_STATUS_V1:unsupported")
         for markers, code in (([], 0), (["SG_STATUS_V1:missing"] * 2, 0),
                               (["SG_STATUS_V1:missing"], 1), (["SG_STATUS_V1:invented"], 0)):

@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Jigokuraku01
 # Additional author attribution terms: see ATTRIBUTION.md.
-"""Fixed Ubuntu/Debian apt helper; never invokes nft or systemctl mutations."""
+"""Fixed dependency helper for capable Linux hosts; never invokes nft or systemctl mutations."""
 
 SCRIPT = r'''
 import hashlib, json, os, pathlib, re, stat, subprocess, sys
 
 SHA = re.compile(r'[0-9a-f]{64}\Z')
-SOVAGRID_PLATFORM_PAIRS = 'ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13'
+SOVAGRID_MIN_PYTHON = '3.10'
+SOVAGRID_MIN_SYSTEMD = '247'
 APT = '/usr/bin/apt-get'
 DPKG = '/usr/bin/dpkg-query'
 SYSTEMCTL = '/usr/bin/systemctl'
@@ -46,37 +47,57 @@ def service_state(action):
     return text
 
 def release():
-    raw = pathlib.Path('/etc/os-release').read_text(encoding='utf-8')
-    need(len(raw) <= 8192, 'UNSUPPORTED_OS')
-    values = dict(line.split('=', 1) for line in raw.splitlines()
-                  if '=' in line and not line.startswith('#'))
-    os_id = values.get('ID', '').strip('"\'')
-    version = values.get('VERSION_ID', '').strip('"\'')
-    need((os_id + ':' + version) in SOVAGRID_PLATFORM_PAIRS.split(), 'UNSUPPORTED_OS')
+    values = {}
+    for name in ('/usr/lib/os-release', '/etc/os-release'):
+        try:
+            raw = pathlib.Path(name).read_text(encoding='utf-8')
+            if len(raw) > 8192: continue
+        except (OSError, UnicodeError): continue
+        values = dict(line.split('=', 1) for line in raw.splitlines()
+                      if '=' in line and not line.startswith('#'))
+        break
+    os_id = values.get('ID', 'linux').strip('"\'')
+    if re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}', os_id) is None: os_id = 'linux'
+    version = values.get('VERSION_ID', 'rolling' if os_id == 'arch' else 'unknown').strip('"\'')
+    if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}', version) is None: version = 'unknown'
     return ({'ubuntu_version': version} if os_id == 'ubuntu' else
             {'distribution': os_id, 'version': version})
 
+def runtime():
+    need(sys.platform == 'linux' and sys.version_info >= tuple(map(int, SOVAGRID_MIN_PYTHON.split('.')))
+         and pathlib.Path('/proc/self').is_dir() and pathlib.Path('/run/systemd/system').is_dir(), 'UNSUPPORTED_OS')
+    version = run([SYSTEMCTL, 'show', '--property=Version', '--value'], 10)
+    match = re.match(rb'([0-9]+)', version.stdout[:256])
+    active = run([SYSTEMCTL, 'is-system-running'], 10)
+    need(version.returncode == 0 and match is not None and int(match.group(1)) >= int(SOVAGRID_MIN_SYSTEMD)
+         and active.returncode in (0, 1) and active.stdout.strip() in (b'running', b'degraded'), 'UNSUPPORTED_OS')
+
 def status():
     need(os.geteuid() == 0 and sys.platform == 'linux', 'ROOT_REQUIRED')
+    executable(SYSTEMCTL)
+    runtime()
     identity = release()
-    for tool in (APT, DPKG, SYSTEMCTL):
-        executable(tool)
-    package = run([DPKG, '-W', '-f=${db:Status-Status}', 'nftables'], 10)
-    if package.returncode == 1 and not package.stdout:
-        package_state = 'absent'
-    else:
-        need(package.returncode == 0, 'PACKAGE_UNKNOWN')
-        package_state = package.stdout.decode('ascii', errors='replace').strip()
-        need(package_state in ('installed', 'not-installed'), 'PACKAGE_UNKNOWN')
+    package_state = 'absent'
+    if pathlib.Path(DPKG).is_file() and pathlib.Path(APT).is_file():
+        executable(DPKG)
+        package = run([DPKG, '-W', '-f=${db:Status-Status}', 'nftables'], 10)
+        if package.returncode == 1 and not package.stdout:
+            package_state = 'absent'
+        else:
+            need(package.returncode == 0, 'PACKAGE_UNKNOWN')
+            package_state = package.stdout.decode('ascii', errors='replace').strip()
+            need(package_state in ('installed', 'not-installed'), 'PACKAGE_UNKNOWN')
     nft_version = None
-    if pathlib.Path(NFT).exists():
-        executable(NFT)
-        version_result = run([NFT, '--version'], 8)
+    nft = next((name for name in (NFT, '/usr/bin/nft') if pathlib.Path(name).exists()), None)
+    if nft is not None:
+        executable(nft)
+        version_result = run([nft, '--version'], 8)
         need(version_result.returncode == 0 and len(version_result.stdout) <= 128,
              'NFT_UNAVAILABLE')
         nft_version = version_result.stdout.decode('ascii', errors='replace').strip()
         need(re.fullmatch(r'nftables v[0-9][ -~]{1,120}', nft_version) is not None,
              'NFT_UNAVAILABLE')
+        package_state = 'installed'
     enabled = service_state('is-enabled')
     active = service_state('is-active')
     snapshot = {**identity, 'package': package_state,
@@ -96,7 +117,10 @@ def install(expected):
          before['service_enabled'] == 'not-found' and
          before['service_active'] in ('inactive', 'not-found', 'unknown'),
          'PACKAGE_STATE_UNSAFE')
-    # Supported APT platforms ship nftables.service disabled by default. We never call
+    need(pathlib.Path(APT).is_file() and pathlib.Path(DPKG).is_file(), 'UNSUPPORTED_DEPENDENCIES')
+    executable(APT)
+    executable(DPKG)
+    # The managed APT installation must leave nftables.service disabled. We never call
     # systemctl enable/start, nor execute nft with a ruleset.
     for argv, timeout in (([APT, '-o', 'DPkg::Lock::Timeout=30', 'update'], 240),
                           ([APT, '-o', 'DPkg::Lock::Timeout=30', 'install', '-y',
