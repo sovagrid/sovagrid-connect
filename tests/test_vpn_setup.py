@@ -730,7 +730,6 @@ class VpnSetupTests(unittest.TestCase):
         self.assertNotIn("subprocess", SCRIPT)
         compile(NFT_SCRIPT, "<nftables-dependency>", "exec")
         self.assertIn("'--no-install-recommends', '--no-remove'", NFT_SCRIPT)
-        self.assertIn("version_result = run([NFT, '--version']", NFT_SCRIPT)
         self.assertNotIn("run([SYSTEMCTL, 'enable'", NFT_SCRIPT)
         self.assertNotIn("run([SYSTEMCTL, 'start'", NFT_SCRIPT)
         self.assertNotIn("run([NFT, 'add'", NFT_SCRIPT)

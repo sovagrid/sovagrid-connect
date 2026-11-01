@@ -145,12 +145,19 @@ class LinuxPlatformTests(unittest.TestCase):
             output = b'nftables v1.0.9\n' if '--version' in argv else b'disabled\n' if 'is-enabled' in argv else b'inactive\n'
             return SimpleNamespace(returncode=0, stdout=output)
         namespace['run'] = command
-        with mock.patch('sys.platform', 'linux'), mock.patch('os.geteuid', return_value=0), \
-                mock.patch.object(Path, 'is_file', return_value=False), \
-                mock.patch.object(Path, 'exists', autospec=True, side_effect=lambda path: str(path) == '/usr/bin/nft'):
-            status = namespace['status']()
-        self.assertEqual(status['package'], 'installed')
-        self.assertFalse(any(argv[0] in (namespace['APT'], namespace['DPKG']) for argv in calls))
+        for installed_nft in ('/usr/sbin/nft', '/usr/bin/nft'):
+            calls.clear()
+            with self.subTest(installed_nft=installed_nft), \
+                    mock.patch('sys.platform', 'linux'), mock.patch('os.geteuid', return_value=0), \
+                    mock.patch.object(Path, 'is_file', return_value=False), \
+                    mock.patch.object(Path, 'exists', autospec=True, side_effect=lambda path: str(path) == installed_nft):
+                status = namespace['status']()
+                self.assertEqual(namespace['install'](status['state_revision']), status)
+            self.assertEqual(status['package'], 'installed')
+            self.assertIn([installed_nft, '--version'], calls)
+            self.assertTrue(all(argv in ([installed_nft, '--version'],
+                                         [namespace['SYSTEMCTL'], 'is-enabled', 'nftables.service'],
+                                         [namespace['SYSTEMCTL'], 'is-active', 'nftables.service']) for argv in calls))
 
 
 if __name__ == '__main__': unittest.main()
