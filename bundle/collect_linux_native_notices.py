@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Collect exact Ubuntu package notices for native libraries PyInstaller bundled.
 
 Run on the same Linux CI host immediately after PyInstaller's build and before

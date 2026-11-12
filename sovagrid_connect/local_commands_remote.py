@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Fixed root program for reviewed local-Agent command opt-in on server 0.5.1."""
 
 from .local_operations import _SOURCE_PROBE

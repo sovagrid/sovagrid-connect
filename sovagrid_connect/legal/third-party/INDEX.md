@@ -2,7 +2,7 @@
 
 Select a file in this window or run `SovaGrid-Connect-CLI third-party-licenses --list`.
 All texts below are available offline in this installation. Their licenses
-remain the licenses of their respective authors; the SovaGrid AGPL license
+remain the licenses of their respective authors; the SovaGrid MIT license
 applies to SovaGrid's own code.
 
 | Platform | Bundled component | Local license files | Upstream |

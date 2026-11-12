@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Read a small, explicit subset of OpenSSH config without running SSH or Match exec.
 
 The selected profile is copied into Connect's own strict temporary SSH config.

@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Run the packaged entry points without opening a network connection or GUI."""
 
 from __future__ import annotations
@@ -51,7 +50,7 @@ def main() -> None:
     check(cli, "--help", expect_text="connect")
     check(cli, "--version", expect_text=f"SovaGrid Connect {version.group(1)}")
     check(cli, "connect", "--help", expect_text="--jump-host")
-    check(cli, "license", expect_text="GNU AFFERO GENERAL PUBLIC LICENSE")
+    check(cli, "license", expect_text="MIT License")
     check(cli, "license", "--attribution", expect_text="Jigokuraku01")
     check(cli, "third-party-licenses", expect_text="CPython 3.13.16")
     check(cli, "third-party-licenses", "--list", expect_text="PyInstaller-6.22.3-COPYING.txt")

@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 import contextlib
 import io
 import re
@@ -30,7 +29,7 @@ class LegalDistributionTests(unittest.TestCase):
             document("../README.md")
 
     def test_cli_can_display_license_and_attribution_offline(self):
-        for arguments, expected in ((["license"], "GNU AFFERO GENERAL PUBLIC LICENSE"),
+        for arguments, expected in ((["license"], "MIT License"),
                                     (["license", "--attribution"], "Jigokuraku01")):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):

@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """One-use loopback handoff from trusted SSH to the browser panel.
 
 Only the port enters the browser URL. The short-lived Hub grant stays in this

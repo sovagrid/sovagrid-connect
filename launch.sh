@@ -1,7 +1,6 @@
 #!/bin/sh
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 set -eu
 cd "$(dirname "$0")"
 if python3 -c 'import tkinter' >/dev/null 2>&1; then

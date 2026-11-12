@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Generate a staged OpenSSH Ed25519 pair and publish it without overwriting.
 
 Passphrases travel directly from the existing Askpass helper to OpenSSH.

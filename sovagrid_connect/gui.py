@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Small Tk launcher; the browser runs the full SovaGrid web client."""
 
 from __future__ import annotations
@@ -787,7 +786,7 @@ class Launcher:
         ttk.Label(body, text=f"SovaGrid Connect {__version__}").pack(anchor="w", pady=(0, 8))
         ttk.Label(body, text=ATTRIBUTION, wraplength=660).pack(anchor="w")
         ttk.Label(body, text="Программа предоставляется без гарантий. Копирование, изменение и "
-                  "распространение разрешены по GNU AGPLv3 с сохранением авторства.",
+                  "распространение разрешены по MIT с сохранением copyright и текста лицензии.",
                   wraplength=660).pack(anchor="w", pady=(8, 12))
         ttk.Button(body, text="Открыть исходный код", command=lambda: webbrowser.open(SOURCE_URL)).pack(anchor="w")
         notebook = ttk.Notebook(body)

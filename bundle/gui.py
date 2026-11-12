@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """PyInstaller entry point for the graphical connector.
 
 Keep argument parsing ahead of the Tk import so a packaged --help smoke test
@@ -22,7 +21,7 @@ def main() -> int:
         import json
         from sovagrid_connect import __version__
         from sovagrid_connect.legal import document, third_party_document, third_party_documents
-        assert "GNU AFFERO GENERAL PUBLIC LICENSE" in document("LICENSE")
+        assert "MIT License" in document("LICENSE")
         assert "Jigokuraku01" in document("ATTRIBUTION.md")
         assert "CPython-3.13.16-LICENSE" in third_party_documents()
         assert "PyInstaller-6.22.3-COPYING.txt" in third_party_documents()

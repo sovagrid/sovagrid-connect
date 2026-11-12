@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Fixed dependency helper for capable Linux hosts; never invokes nft or systemctl mutations."""
 
 SCRIPT = r'''

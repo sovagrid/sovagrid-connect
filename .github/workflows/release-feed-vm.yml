@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 name: Connect signed-feed read-only review on disposable Ubuntu VM
 
 # No production signing key, feed opt-in, or persistent server is touched.

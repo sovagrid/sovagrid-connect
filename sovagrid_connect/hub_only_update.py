@@ -1,6 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Review-first SSH update of a promoted Hub-only Linux host.
 
 The first update uses the helper in an exact approved bundle. Fixed client

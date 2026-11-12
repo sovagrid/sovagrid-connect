@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Jigokuraku01
-# Additional author attribution terms: see ATTRIBUTION.md.
 """Exercise Connect's exact local Agent controller on a disposable Ubuntu VM.
 
 Promotion and the published bundle are verified by promotion-vm.yml first.
