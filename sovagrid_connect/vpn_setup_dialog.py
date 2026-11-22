@@ -9,6 +9,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .ssh_route import describe_ssh_route
 from .installer import InstallError
 from .vpn_setup import (AmneziaEnrollmentPreview, AmneziaSettingsAccess, AmneziaSettingsPlan,
                         AmneziaSettingsPreview, AmneziaState, NftablesState,
@@ -59,9 +60,7 @@ class _Dialog:
         self.body.rowconfigure(4, weight=1)
         ttk.Label(self.body, text=heading, font=("TkDefaultFont", 14, "bold")).grid(
             row=0, column=0, sticky="w")
-        route = f"{options.user}@{options.host}:{options.port}"
-        if options.jump_host:
-            route += f" через {options.jump_user}@{options.jump_host}:{options.jump_port}"
+        route = describe_ssh_route(options)
         ttk.Label(self.body, text="SSH-маршрут: " + route, wraplength=730).grid(
             row=1, column=0, sticky="w", pady=(7, 0))
         ttk.Label(self.body, text=description, wraplength=730).grid(

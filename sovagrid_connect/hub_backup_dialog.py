@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 import uuid
 
+from .ssh_route import describe_ssh_route
 from .hub_backup import (HubBackupController, HubBackupDetails, HubBackupState,
                          HubRestoreStatus)
 from .installer import InstallError
@@ -83,9 +84,7 @@ class HubBackupDialog:
         body.rowconfigure(3, weight=1)
         ttk.Label(body, text="Резервные копии данных Hub", font=("TkDefaultFont", 14, "bold")).grid(
             row=0, column=0, sticky="w")
-        route = f"{options.user}@{options.host}:{options.port}"
-        if options.jump_host:
-            route += f" через {options.jump_user}@{options.jump_host}:{options.jump_port}"
+        route = describe_ssh_route(options)
         ttk.Label(body, text="SSH-маршрут: " + route, wraplength=720).grid(
             row=1, column=0, sticky="w", pady=(5, 0))
         ttk.Label(body, text=(

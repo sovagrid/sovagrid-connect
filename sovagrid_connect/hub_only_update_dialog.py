@@ -11,6 +11,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from .ssh_route import describe_ssh_route
 from .hub_only_update import (HubOnlyPrepared, HubOnlyPreview, HubOnlyUpdateController)
 from .installer import InstallError, nearby_server_bundle
 from .server_timer import ServerTimerStatus
@@ -47,9 +48,7 @@ class HubOnlyUpdateDialog:
         body.rowconfigure(5, weight=1)
         ttk.Label(body, text='Обновление собственного локального Hub',
                   font=('TkDefaultFont', 14, 'bold')).grid(row=0, column=0, sticky='w')
-        route = f'{options.user}@{options.host}:{options.port}'
-        if options.jump_host:
-            route += f' через {options.jump_user}@{options.jump_host}:{options.jump_port}'
+        route = describe_ssh_route(options)
         self.route_label = ttk.Label(body, text='SSH-маршрут: ' + route, wraplength=730)
         self.route_label.grid(row=1, column=0, sticky='w', pady=(8, 0))
         ttk.Label(body, text=(

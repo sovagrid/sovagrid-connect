@@ -16,12 +16,15 @@ from pathlib import Path
 from dataclasses import replace
 from contextlib import nullcontext
 
-from .core import ConnectionOptions, Tunnel
+from .core import Tunnel
+from .ssh_route import (ConnectionOptions, SSHJumpHost, connection_with_ssh_hops,
+                        describe_ssh_route, display_ssh_endpoint)
 from .installer import (InstallError, InstallFeatures, PreparedUpdate, ServerInstaller,
                         UpdatePreview, nearby_server_bundle, parse_journal_units)
 from .server_bundle_download import (PUBLISHED_SERVER_VERSION, PUBLISHED_SERVER_SOURCE_SHA256, cached_published_server_bundle,
                                      downloaded_server_bundle)
 from .ssh_profiles import OpenSSHProfiles, ProfileImportError
+from .ssh_route_dialog import SSHRouteDialog
 from .theme import CHOICES, LABELS, ThemeManager
 from .legal import ATTRIBUTION, SOURCE_URL, document, third_party_document, third_party_documents
 from .keygen import GeneratedKey
@@ -85,6 +88,8 @@ class Launcher:
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
         self.values: dict[str, tk.StringVar] = {}
+        self.ssh_hops: tuple[SSHJumpHost, ...] = ()
+        self.ssh_route_summary = tk.StringVar(root, value="Напрямую")
         self.status = tk.StringVar(value="Готово к подключению")
         self.events: queue.SimpleQueue[tuple[str, object]] = queue.SimpleQueue()
         self.tunnel: Tunnel | None = None
@@ -173,13 +178,8 @@ class Launcher:
             ("host", "Сервер SSH", ""),
             ("user", "Пользователь", ""),
             ("port", "Порт SSH", "22"),
-            ("jump_host", "Промежуточный хост", ""),
-            ("jump_user", "Его пользователь", ""),
-            ("jump_port", "Его порт SSH", "22"),
             ("identity", "Приватный ключ сервера", ""),
-            ("jump_identity", "Приватный ключ перехода", ""),
             ("host_key_alias", "Имя ключа сервера (необ.)", ""),
-            ("jump_host_key_alias", "Имя ключа перехода (необ.)", ""),
             ("local_port", "Локальный порт (0 = авто)", "0"),
         ]
         for row, (key, label, initial) in enumerate(fields):
@@ -187,7 +187,7 @@ class Launcher:
             variable = tk.StringVar(value=initial)
             self.values[key] = variable
             ttk.Entry(frame, textvariable=variable, width=38).grid(row=row, column=1, sticky="ew", padx=(12, 0), pady=3)
-            if key in ("identity", "jump_identity"):
+            if key == "identity":
                 ttk.Button(frame, text="Выбрать…", command=lambda selected=key: self.choose_key(selected)).grid(
                     row=row, column=2, padx=(8, 0), pady=3
                 )
@@ -199,11 +199,21 @@ class Launcher:
                     row=row, column=2, padx=(8, 0), pady=3
                 )
 
+        route = ttk.Frame(frame)
+        route.grid(row=len(fields), column=0, columnspan=4, sticky="ew", pady=(8, 0))
+        route.columnconfigure(1, weight=1)
+        ttk.Label(route, text="Маршрут SSH").grid(row=0, column=0, sticky="w", padx=(0, 12))
+        ttk.Label(route, textvariable=self.ssh_route_summary, wraplength=440).grid(row=0, column=1, sticky="w")
+        ttk.Button(route, text="Мастер…", command=lambda: self.open_ssh_route(guided=True)).grid(
+            row=1, column=1, sticky="w", pady=(6, 0))
+        ttk.Button(route, text="Расширенная форма…", command=lambda: self.open_ssh_route(guided=False)).grid(
+            row=1, column=2, sticky="w", padx=(8, 0), pady=(6, 0))
+
         ttk.Label(
             frame,
             text="SSH-пароль, пароль ключа и подтверждение нового ключа сервера появятся в отдельных окнах.",
             wraplength=470,
-        ).grid(row=len(fields), column=0, columnspan=4, sticky="w", pady=(10, 5))
+        ).grid(row=len(fields) + 1, column=0, columnspan=4, sticky="w", pady=(10, 5))
         self.main_footer = ttk.Frame(shell, padding=(0, 12, 0, 0))
         self.main_footer.grid(row=1, column=0, columnspan=2, sticky="ew")
         status_label = ttk.Label(self.main_footer, textvariable=self.status, wraplength=700)
@@ -220,8 +230,9 @@ class Launcher:
         self.disconnect_button = ttk.Button(connection_buttons, text="Отключиться", command=self.disconnect,
                                             state="disabled")
         self.disconnect_button.pack(side="left", padx=(8, 0))
+        controls_row = len(fields) + 2
         buttons = ttk.Frame(frame)
-        buttons.grid(row=len(fields) + 1, column=0, columnspan=4, sticky="ew", pady=(5, 0))
+        buttons.grid(row=controls_row, column=0, columnspan=4, sticky="ew", pady=(5, 0))
         self.install_button = ttk.Button(buttons, text="Установить на сервер…", command=self.open_install)
         self.install_button.pack(side="left")
         self.feature_button = ttk.Button(buttons, text="Включить функции…", command=self.open_features)
@@ -232,7 +243,7 @@ class Launcher:
                                            command=self.open_promotion)
         self.promotion_button.pack(side="left", padx=(8, 0))
         password_panel = ttk.LabelFrame(frame, text="Первый вход в панель", padding=10)
-        password_panel.grid(row=len(fields) + 2, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        password_panel.grid(row=controls_row + 1, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         ttk.Label(password_panel, text="Логин: admin").grid(row=0, column=0, sticky="w")
         ttk.Entry(password_panel, textvariable=self.initial_password, width=27, state="readonly").grid(
             row=0, column=1, sticky="ew", padx=(12, 8)
@@ -252,7 +263,7 @@ class Launcher:
             wraplength=470,
         ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(7, 0))
         theme_row = ttk.Frame(frame)
-        theme_row.grid(row=len(fields) + 3, column=0, columnspan=4, sticky="w", pady=(12, 0))
+        theme_row.grid(row=controls_row + 2, column=0, columnspan=4, sticky="w", pady=(12, 0))
         ttk.Label(theme_row, text="Тема интерфейса:").pack(side="left")
         theme_value = tk.StringVar(value=LABELS[self.theme.current])
         theme_choice = ttk.Combobox(theme_row, textvariable=theme_value, values=tuple(CHOICES),
@@ -260,7 +271,7 @@ class Launcher:
         theme_choice.pack(side="left", padx=(10, 0))
         ttk.Button(theme_row, text="О программе", command=self.open_about).pack(side="left", padx=(14, 0))
         management_row = ttk.Frame(frame)
-        management_row.grid(row=len(fields) + 4, column=0, columnspan=4, sticky="w", pady=(12, 0))
+        management_row.grid(row=controls_row + 3, column=0, columnspan=4, sticky="w", pady=(12, 0))
         self.enrollment_button = ttk.Button(management_row, text="Добавить другой сервер…", command=self.open_enrollment,
                                             state="disabled")
         self.enrollment_button.pack(side="left")
@@ -270,7 +281,7 @@ class Launcher:
                                                  command=self.open_remote_features, state="disabled")
         self.remote_features_button.pack(side="left", padx=(10, 0))
         hub_update_row = ttk.Frame(frame)
-        hub_update_row.grid(row=len(fields) + 5, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        hub_update_row.grid(row=controls_row + 4, column=0, columnspan=4, sticky="w", pady=(10, 0))
         self.hub_only_update_button = ttk.Button(
             hub_update_row, text="Обновить собственный локальный Hub…", command=self.open_hub_only_update)
         self.hub_only_update_button.pack(side="left")
@@ -279,7 +290,7 @@ class Launcher:
             command=self.open_local_container_inventory)
         self.local_container_inventory_button.pack(side="left", padx=(8, 0))
         local_operations_row = ttk.Frame(frame)
-        local_operations_row.grid(row=len(fields) + 6, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        local_operations_row.grid(row=controls_row + 5, column=0, columnspan=4, sticky="w", pady=(10, 0))
         self.local_operations_button = ttk.Button(
             local_operations_row, text="Терминал и файлы своего Hub…", command=self.open_local_operations)
         self.local_operations_button.pack(side="left")
@@ -290,7 +301,7 @@ class Launcher:
             local_operations_row, text="Подписанные обновления…", command=self.open_release_feed)
         self.release_feed_button.pack(side="left", padx=(8, 0))
         service_row = ttk.Frame(frame)
-        service_row.grid(row=len(fields) + 7, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        service_row.grid(row=controls_row + 6, column=0, columnspan=4, sticky="w", pady=(10, 0))
         self.service_setup_button = ttk.Button(
             service_row, text="Доступ к системным службам…", command=self.open_service_setup)
         self.service_setup_button.pack(side="left")
@@ -304,7 +315,7 @@ class Launcher:
             service_row, text="Управление Amnezia…", command=self.open_amnezia)
         self.amnezia_button.pack(side="left", padx=(8, 0))
         backup_row = ttk.Frame(frame)
-        backup_row.grid(row=len(fields) + 8, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        backup_row.grid(row=controls_row + 7, column=0, columnspan=4, sticky="w", pady=(10, 0))
         self.hub_backup_button = ttk.Button(
             backup_row, text="Резервные копии Hub…", command=self.open_hub_backup)
         self.hub_backup_button.pack(side="left")
@@ -371,6 +382,9 @@ class Launcher:
             self.enrollment_window.window.lift()
             return
         if self.installing or self.connecting or self.tunnel is None or not self.tunnel.alive:
+            return
+        if len(self.tunnel.options.ssh_hops) > 1:
+            self.status.set("Для журнала установки удалённого Agent пока нужен прямой маршрут или один SSH-переход.")
             return
         self.enrollment_window = EnrollmentDialog(self.root, self.theme, self.tunnel, self.enrollment_closed)
 
@@ -636,7 +650,7 @@ class Launcher:
             self.status.set("Дождитесь завершения текущей операции с сервером.")
             return
         try:
-            options = self._options().validated()
+            options = self._options(allow_chain=False).validated()
         except (ValueError, OSError) as error:
             messagebox.showerror("Восстановление сервера", str(error), parent=self.root)
             return
@@ -651,12 +665,10 @@ class Launcher:
 
     def connect_restored(self, options: ConnectionOptions) -> None:
         # The main fields may have changed while the target dialog was open.
-        # Reopen the exact reviewed SSH route, including both selected keys.
+        # Reopen the exact reviewed SSH route and preserve its selected keys.
         self.disconnect()
-        for key in ("host", "user", "port", "jump_host", "jump_user", "jump_port",
-                    "identity", "jump_identity", "host_key_alias", "jump_host_key_alias", "local_port"):
-            value = getattr(options, key)
-            self.values[key].set("" if value is None else str(value))
+        self._fill_ssh_route(options)
+        self.values["local_port"].set(str(options.local_port))
         self.connect()
 
     def open_routing(self) -> None:
@@ -666,7 +678,7 @@ class Launcher:
             self.status.set("Дождитесь завершения текущей операции с сервером.")
             return
         try:
-            options = self._options().validated()
+            options = self._options(allow_chain=False).validated()
         except (ValueError, OSError) as error:
             messagebox.showerror("Полный маршрут WireGuard", str(error), parent=self.root)
             return
@@ -687,7 +699,7 @@ class Launcher:
             self.status.set("Дождитесь завершения текущей операции с сервером.")
             return
         try:
-            options = self._options().validated()
+            options = self._options(allow_chain=False).validated()
         except (ValueError, OSError) as error:
             messagebox.showerror("Управление Amnezia", str(error), parent=self.root)
             return
@@ -740,6 +752,9 @@ class Launcher:
         if self._lift_management_window():
             return
         if self.installing or self.connecting or self.tunnel is None or not self.tunnel.alive:
+            return
+        if len(self.tunnel.options.ssh_hops) > 1:
+            self.status.set("Для настройки удалённого Agent пока нужен прямой маршрут или один SSH-переход.")
             return
         self.remote_features_window = RemoteFeaturesDialog(
             self.root, self.theme, self.tunnel, self.remote_features_closed)
@@ -882,15 +897,15 @@ class Launcher:
             lines = [f"Host {profile.alias}"]
             options = profile.connection
             if options:
-                lines.extend([f"Сервер: {options.host}:{options.port}", f"Пользователь: {options.user}",
+                lines.extend([f"Сервер: {display_ssh_endpoint(options.host, options.port)}", f"Пользователь: {options.user}",
                               f"Ключ: {options.identity or 'OpenSSH / агент'}"])
                 if options.host_key_alias:
                     lines.append(f"Имя ключа сервера: {options.host_key_alias}")
-                if options.jump_host:
-                    lines.extend([f"Переход: {options.jump_user}@{options.jump_host}:{options.jump_port}",
-                                  f"Ключ перехода: {options.jump_identity or 'OpenSSH / агент'}"])
-                    if options.jump_host_key_alias:
-                        lines.append(f"Имя ключа перехода: {options.jump_host_key_alias}")
+                for number, hop in enumerate(options.ssh_hops, 1):
+                    lines.extend([f"Переход {number}: {hop.user}@{display_ssh_endpoint(hop.host, hop.port)}",
+                                  f"Ключ перехода: {hop.identity or 'OpenSSH / агент'}"])
+                    if hop.host_key_alias:
+                        lines.append(f"Имя ключа перехода: {hop.host_key_alias}")
             if profile.errors:
                 lines.extend(["", "Нельзя импортировать автоматически:", *profile.errors])
             if profile.warnings:
@@ -938,32 +953,44 @@ class Launcher:
                 "Применить только поддерживаемые поля?", parent=window,
             ):
                 return
-            options = profile.connection
-            for key in ("host", "user", "port", "jump_host", "jump_user", "jump_port",
-                        "identity", "jump_identity", "host_key_alias", "jump_host_key_alias"):
-                self.values[key].set(str(getattr(options, key) or "") if key not in ("port", "jump_port")
-                                     else str(getattr(options, key)))
+            self._fill_ssh_route(profile.connection)
             self.status.set(f"Поля заполнены из Host {profile.alias}. Проверьте адрес и подключитесь.")
             window.destroy()
 
         apply_button.configure(command=apply)
         load(Path(path.get()))
 
-    def _options(self) -> ConnectionOptions:
+    def _fill_ssh_route(self, options: ConnectionOptions) -> None:
+        for key in ("host", "user", "port", "identity", "host_key_alias"):
+            value = getattr(options, key)
+            self.values[key].set("" if value is None else str(value))
+        self._apply_ssh_route(options.ssh_hops)
+
+    def _apply_ssh_route(self, hops: tuple[SSHJumpHost, ...], reverse_port: int | None = None) -> None:
+        self.ssh_hops = hops
+        if reverse_port is not None:
+            self.values["host"].set("127.0.0.1")
+            self.values["port"].set(str(reverse_port))
+        route = [display_ssh_endpoint(hop.host, hop.port) for hop in hops]
+        self.ssh_route_summary.set(" → ".join([*route, "Целевой сервер"]) if route else "Напрямую")
+
+    def open_ssh_route(self, *, guided: bool) -> None:
+        user = self.values["user"].get().strip()
+        SSHRouteDialog(self.root, self.theme, self.ssh_hops, user, self._apply_ssh_route, guided=guided)
+
+    def _options(self, *, allow_chain: bool = True) -> ConnectionOptions:
+        if not allow_chain and len(self.ssh_hops) > 1:
+            raise ValueError("Эта операция поддерживает прямой маршрут или один SSH-переход.")
         value = lambda key: self.values[key].get().strip()
-        return ConnectionOptions(
+        target = ConnectionOptions(
             host=value("host"),
             user=value("user"),
             port=int(value("port")),
-            jump_host=value("jump_host") or None,
-            jump_user=value("jump_user") or None,
-            jump_port=int(value("jump_port")),
             identity=value("identity") or None,
-            jump_identity=value("jump_identity") or None,
             host_key_alias=value("host_key_alias") or None,
-            jump_host_key_alias=value("jump_host_key_alias") or None,
             local_port=int(value("local_port")),
         )
+        return connection_with_ssh_hops(target, self.ssh_hops)
 
     def connect(self) -> None:
         if self._lift_management_window():
@@ -1148,7 +1175,8 @@ class Launcher:
         self.install_window = window
         body = ttk.Frame(window, padding=20)
         body.grid(sticky="nsew")
-        ttk.Label(body, text=f"Новый сервер Linux: {options.host}", font=("TkDefaultFont", 13, "bold")).grid(
+        ttk.Label(body, text=f"Новый сервер Linux: {describe_ssh_route(options)}", wraplength=560,
+                  font=("TkDefaultFont", 13, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 10)
         )
         ttk.Label(

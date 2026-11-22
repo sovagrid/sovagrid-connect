@@ -9,6 +9,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .ssh_route import describe_ssh_route
 from .installer import InstallError
 from .service_setup import ACTIONS, PROFILES, UNIT, ServiceSetupController, ServiceSetupState
 
@@ -49,9 +50,7 @@ class ServiceSetupDialog:
         body.rowconfigure(7, weight=1)
         ttk.Label(body, text="Управление системными службами Agent",
                   font=("TkDefaultFont", 14, "bold")).grid(row=0, column=0, sticky="w")
-        route = f"{options.user}@{options.host}:{options.port}"
-        if options.jump_host:
-            route += f" через {options.jump_user}@{options.jump_host}:{options.jump_port}"
+        route = describe_ssh_route(options)
         ttk.Label(body, text="SSH-маршрут: " + route, wraplength=760).grid(
             row=1, column=0, sticky="w", pady=(5, 0))
         ttk.Label(body, text=(

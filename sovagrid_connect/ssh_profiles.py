@@ -15,7 +15,7 @@ import glob
 from pathlib import Path
 import re
 
-from .core import ConnectionOptions
+from .ssh_route import MAX_SSH_HOPS, ConnectionOptions, SSHJumpHost, connection_with_ssh_hops
 
 
 class ProfileImportError(ValueError):
@@ -233,7 +233,7 @@ class OpenSSHProfiles:
                 continue
             self._entries.append(_Entry(patterns, guards, key, " ".join(values), str(resolved), line_number))
 
-    def _node(self, alias: str) -> _Node:
+    def _node(self, alias: str, *, jump_user: str | None = None, jump_port: str | None = None) -> _Node:
         selected: dict[str, _Entry] = {}
         identities: list[_Entry] = []
         warnings: list[str] = []
@@ -262,8 +262,8 @@ class OpenSSHProfiles:
         def value(key: str, default: str) -> str:
             return selected[key].value if key in selected else default
         host = value("hostname", alias)
-        user = value("user", getpass.getuser())
-        port_text = value("port", "22")
+        user = jump_user if jump_user is not None else value("user", getpass.getuser())
+        port_text = jump_port if jump_port is not None else value("port", "22")
         try:
             # HostName can refer to the original alias. Other fields use the
             # resulting destination, matching the useful subset of SSH tokens.
@@ -286,42 +286,42 @@ class OpenSSHProfiles:
         return _Node(host, user, port, identity, proxyjump, host_key_alias,
                      tuple(dict.fromkeys(warnings)), tuple(dict.fromkeys(errors)))
 
-    def profile(self, alias: str) -> ImportedProfile:
+    def profile(self, alias: str, *, allow_chain: bool = True) -> ImportedProfile:
         if alias not in self._aliases:
             raise ProfileImportError(f"Неизвестный Host: {alias}")
         target = self._node(alias)
         warnings = list(target.warnings)
         errors = list(target.errors)
-        jump_host = jump_user = jump_identity = jump_host_key_alias = None
-        jump_port = 22
+        hops = []
         if target.proxyjump and target.proxyjump.lower() != "none":
-            if "," in target.proxyjump:
-                errors.append("Цепочка ProxyJump из нескольких хостов пока не поддерживается")
+            parts = target.proxyjump.split(",", MAX_SSH_HOPS)
+            if len(parts) > MAX_SSH_HOPS:
+                errors.append(f"ProxyJump поддерживает до {MAX_SSH_HOPS} переходов в Connect")
+            elif len(parts) > 1 and not allow_chain:
+                errors.append("Эта операция поддерживает только один переход. "
+                              "Настройте цепочку в основном окне Connect для открытия панели.")
             else:
-                match = _JUMP.fullmatch(target.proxyjump)
-                if match is None:
-                    errors.append("ProxyJump имеет неподдерживаемый формат")
-                else:
+                for index, part in enumerate(parts, 1):
+                    label = f"Переход {index}"
+                    match = _JUMP.fullmatch(part)
+                    if match is None or part.lower() == "none":
+                        errors.append(f"{label}: ProxyJump имеет неподдерживаемый формат")
+                        continue
                     jump_name = match.group("host")
-                    node = self._node(jump_name)
-                    warnings.extend(f"Переход: {warning}" for warning in node.warnings)
-                    errors.extend(f"Переход: {error}" for error in node.errors)
+                    node = self._node(jump_name, jump_user=match.group("user"), jump_port=match.group("port"))
+                    warnings.extend(f"{label}: {warning}" for warning in node.warnings)
+                    errors.extend(f"{label}: {error}" for error in node.errors)
                     if node.proxyjump and node.proxyjump.lower() != "none":
-                        errors.append("Вложенный ProxyJump пока не поддерживается")
-                    jump_host = node.host
-                    jump_user = match.group("user") or node.user
-                    jump_port = int(match.group("port")) if match.group("port") else node.port
-                    jump_identity = node.identity
-                    jump_host_key_alias = node.host_key_alias
+                        errors.append(f"{label}: укажите все узлы в одном списке ProxyJump")
+                    hops.append(SSHJumpHost(node.host, node.user, node.port, node.identity, node.host_key_alias))
         connection = None
         if not errors:
             try:
-                connection = ConnectionOptions(
+                options = ConnectionOptions(
                     host=target.host, user=target.user, port=target.port,
                     identity=target.identity, host_key_alias=target.host_key_alias,
-                    jump_host=jump_host, jump_user=jump_user, jump_port=jump_port,
-                    jump_identity=jump_identity, jump_host_key_alias=jump_host_key_alias,
-                ).validated()
+                )
+                connection = connection_with_ssh_hops(options, tuple(hops)).validated()
             except (ValueError, OSError) as exc:
                 errors.append(f"Профиль нельзя применить: {exc}")
         return ImportedProfile(alias, connection, tuple(dict.fromkeys(warnings)),

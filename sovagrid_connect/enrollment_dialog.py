@@ -214,7 +214,7 @@ class EnrollmentDialog:
     def _import_profile(self, _event=None):
         if self.busy or self.catalog is None or self.selection.get() != "Новая установка":
             return
-        profile = self.catalog.profile(self.profile.get())
+        profile = self.catalog.profile(self.profile.get(), allow_chain=False)
         if profile.errors or profile.connection is None:
             self._show("\n".join(profile.errors) or "Не удалось импортировать профиль.")
             return

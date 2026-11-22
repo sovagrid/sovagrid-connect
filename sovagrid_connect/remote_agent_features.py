@@ -177,6 +177,7 @@ class RemoteAgentFeatures:
             self._reviewed = False
             canonical_uuid(server_id)
             selected, summary = feature_bundle(bundle)
+            hub_connection = _connection(self.tunnel.options)
             connection = _connection(target_options)
             self._login(username, password, credentials); password = None
             policy = self.api.management(server_id)
@@ -189,7 +190,7 @@ class RemoteAgentFeatures:
             previous = self._previous(connection, server_id)
             self.record = None; self.stage = None
             self.record = self.journal.create({"protocol": 1, "request_id": str(uuid.uuid4()), "server_id": server_id,
-                "hub_connection": _connection(self.tunnel.options), "target_connection": connection,
+                "hub_connection": hub_connection, "target_connection": connection,
                 "bundle": selected, "stage": None, "identity": None, "features": self._pending_desired,
                 "phase": "prepared", "hub_revision": None, "recovery_intent": self._pending_desired is not None})
             # An interrupted disabling intent must survive another read-only

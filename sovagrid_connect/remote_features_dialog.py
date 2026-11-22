@@ -265,7 +265,7 @@ class RemoteFeaturesDialog:
     def _import_profile(self, _event=None):
         if self.busy or self.closed or self.close_requested or self.catalog is None:
             return
-        profile = self.catalog.profile(self.profile.get())
+        profile = self.catalog.profile(self.profile.get(), allow_chain=False)
         if profile.errors or profile.connection is None:
             self._show("\n".join(profile.errors) or "Не удалось импортировать профиль.")
             return

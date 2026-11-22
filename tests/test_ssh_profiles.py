@@ -143,14 +143,17 @@ class OpenSSHProfileTests(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertFalse(any(str(marker) in message for message in profile.errors))
 
-    def test_inline_proxyjump_and_unsupported_chain(self) -> None:
+    def test_imports_ordered_proxyjump_and_preserves_single_hop_fields(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "config").write_text(
                 "Host direct\n  HostName example.org\n  User target\n"
                 "  ProxyJump jumpuser@relay.example.org:2022\n"
                 "Host chain\n  HostName example.org\n  User target\n"
-                "  ProxyJump first.example.org,second.example.org\n",
+                "  ProxyJump first,hopuser@second:2222\n"
+                "Host first\n  HostName first.example.org\n  User operator\n"
+                "Host second\n  HostName 127.0.0.1\n  User default\n"
+                "  Port 2223\n  HostKeyAlias second-%r-%p\n",
                 encoding="utf-8",
             )
             catalog = OpenSSHProfiles(root / "config")
@@ -158,8 +161,26 @@ class OpenSSHProfileTests(unittest.TestCase):
             self.assertEqual((direct.connection.jump_host, direct.connection.jump_user,
                               direct.connection.jump_port), ("relay.example.org", "jumpuser", 2022))
             chain = catalog.profile("chain")
-            self.assertIsNone(chain.connection)
-            self.assertTrue(any("нескольких" in message for message in chain.errors))
+            self.assertEqual(chain.errors, ())
+            first, second = chain.connection.ssh_hops
+            self.assertEqual((first.host, first.user, first.port), ("first.example.org", "operator", 22))
+            self.assertEqual((second.host, second.user, second.port), ("127.0.0.1", "hopuser", 2222))
+            self.assertEqual(second.host_key_alias, "second-hopuser-2222")
+            legacy = catalog.profile("chain", allow_chain=False)
+            self.assertIsNone(legacy.connection)
+            self.assertTrue(any("только один переход" in message for message in legacy.errors))
+
+    def test_cannot_apply_a_partial_route_with_an_invalid_or_nested_hop(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config"
+            config.write_text("Host malformed\n  ProxyJump first,,second\n"
+                              "Host nested\n  ProxyJump first,second\n"
+                              "Host second\n  ProxyJump other\n", encoding="utf-8")
+            catalog = OpenSSHProfiles(config)
+            for alias in ("malformed", "nested"):
+                result = catalog.profile(alias)
+                self.assertIsNone(result.connection)
+                self.assertIn("Переход 2", result.errors[0])
 
     def test_multiple_identity_and_missing_key_cannot_be_silently_changed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

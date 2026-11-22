@@ -10,6 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .ssh_route import describe_ssh_route
 from .installer import InstallError
 from .release_feed import ReleaseFeedController, ReleaseFeedState, approved_manifests
 
@@ -41,9 +42,7 @@ class ReleaseFeedDialog:
         body.rowconfigure(5, weight=1)
         ttk.Label(body, text="Подписанный канал обновлений сервера",
                   font=("TkDefaultFont", 14, "bold")).grid(row=0, column=0, sticky="w")
-        route = f"{options.user}@{options.host}:{options.port}"
-        if options.jump_host:
-            route += f" через {options.jump_user}@{options.jump_host}:{options.jump_port}"
+        route = describe_ssh_route(options)
         self.route_label = ttk.Label(body, text="SSH-маршрут: " + route, wraplength=740)
         self.route_label.grid(row=1, column=0, sticky="w", pady=(8, 0))
         ttk.Label(body, text=(

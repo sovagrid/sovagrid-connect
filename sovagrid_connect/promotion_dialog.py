@@ -10,6 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from .ssh_route import describe_ssh_route
 from .installer import InstallError, nearby_server_bundle
 from .promotion import PromotionController, PromotionPreview
 
@@ -57,9 +58,7 @@ class PromotionDialog:
         body.rowconfigure(5, weight=1)
         ttk.Label(body, text="Собственный Hub для сервера с внешним Agent",
                   font=("TkDefaultFont", 14, "bold")).grid(row=0, column=0, sticky="w")
-        route = f"{options.user}@{options.host}:{options.port}"
-        if options.jump_host:
-            route += f" через {options.jump_user}@{options.jump_host}:{options.jump_port}"
+        route = describe_ssh_route(options)
         self.route_label = ttk.Label(body, text="SSH-маршрут: " + route, wraplength=700)
         self.route_label.grid(row=1, column=0, sticky="w", pady=(8, 0))
         ttk.Label(
@@ -150,9 +149,7 @@ class PromotionDialog:
         result, controller = self.preview_result, self.controller
         if self.busy or result is None or controller is None:
             return
-        route = f"{self.options.user}@{self.options.host}:{self.options.port}"
-        if self.options.jump_host:
-            route += f" через {self.options.jump_user}@{self.options.jump_host}:{self.options.jump_port}"
+        route = describe_ssh_route(self.options)
         if not messagebox.askyesno(
             "Создать локальный Hub",
             f"SSH-сервер: {route}\n"
