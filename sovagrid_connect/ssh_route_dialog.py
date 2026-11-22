@@ -11,7 +11,7 @@ from .keygen import GeneratedKey
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .ssh_route import MAX_SSH_HOPS, SSHJumpHost, _port, display_ssh_endpoint
+from .ssh_route import MAX_SSH_HOPS, SSHJumpHost, _host, _port, display_ssh_endpoint
 from .keygen_dialog import KeyGenerationDialog
 
 
@@ -23,11 +23,22 @@ def _grab_on_show(window: tk.Toplevel) -> None:
     window.bind("<Map>", on_show, add=True)
 
 
+def preview_ssh_route(hops: tuple[SSHJumpHost, ...], host: str, port: str) -> str:
+    try:
+        target = display_ssh_endpoint(_host(host, "host"), _port(int(port), "port"))
+    except ValueError:
+        target = "адрес и порт цели"
+    return " → ".join(("Этот компьютер", *(display_ssh_endpoint(hop.host, hop.port) for hop in hops), target))
+
+
 class SSHRouteDialog:
-    def __init__(self, parent: tk.Tk | tk.Toplevel, theme: ThemeManager, hops: Sequence[SSHJumpHost], target_user: str, on_apply: Callable[[tuple[SSHJumpHost, ...], int | None], None], *, guided: bool) -> None:
+    def __init__(self, parent: tk.Tk | tk.Toplevel, theme: ThemeManager,
+                 hops: Sequence[SSHJumpHost], target_host: str, target_port: str,
+                 on_apply: Callable[[tuple[SSHJumpHost, ...], int | None], None], *, guided: bool) -> None:
         self.theme = theme
         self.hops = list(hops)
-        self.target_user = target_user
+        self.target_host = target_host
+        self.target_port = target_port
         self.on_apply = on_apply
         self.guided = guided
         self.window = tk.Toplevel(parent)
@@ -41,8 +52,9 @@ class SSHRouteDialog:
         body.grid(sticky="nsew")
         body.columnconfigure(0, weight=1)
         body.rowconfigure(1, weight=1)
-        ttk.Label(body, wraplength=530, text="Добавьте промежуточные серверы в порядке подключения. "
-                  "Пустой список означает прямой доступ к конечному серверу.").grid(
+        ttk.Label(body, wraplength=530, text="В главном окне указывается конечный сервер. "
+                  "Здесь добавляются машины, через которые Connect до него доберётся. "
+                  "Первый переход должен быть доступен с этого компьютера, каждый следующий — с предыдущего.").grid(
                       row=0, column=0, sticky="w", pady=(0, 8))
 
         table = ttk.Frame(body)
@@ -65,7 +77,7 @@ class SSHRouteDialog:
         actions.grid(row=2, column=0, sticky="w", pady=(8, 12))
         self.buttons = {}
         for key, title, action in (
-            ("add", "Добавить узел…", self._edit_node), ("edit", "Изменить…", self._edit_selected),
+            ("add", "Добавить переход…", self._edit_node), ("edit", "Изменить…", self._edit_selected),
             ("up", "Выше", lambda: self._move(-1)), ("down", "Ниже", lambda: self._move(1)),
             ("remove", "Убрать", self._remove),
         ):
@@ -75,17 +87,24 @@ class SSHRouteDialog:
 
         tunnel = ttk.LabelFrame(body, text="Готовый обратный туннель", padding=10)
         tunnel.grid(row=3, column=0, sticky="ew")
-        self.reverse = tk.BooleanVar(self.window, value=False)
-        self.reverse_port = tk.StringVar(self.window, value="22022")
+        using_reverse = bool(self.hops and self.target_host == "127.0.0.1")
+        self.reverse = tk.BooleanVar(self.window, value=using_reverse)
+        self.reverse_port = tk.StringVar(self.window, value=self.target_port if using_reverse else "")
         ttk.Checkbutton(tunnel, variable=self.reverse, command=self._refresh_controls,
-                        text="Цель доступна на 127.0.0.1 последнего перехода").grid(sticky="w")
-        ttk.Label(tunnel, text="Порт туннеля:").grid(row=1, column=0, sticky="w", pady=(7, 0))
+                        text="Домашний сервер доступен через обратный туннель").grid(sticky="w")
+        ttk.Label(tunnel, text="Порт туннеля на последнем переходе").grid(row=1, column=0, sticky="w", pady=(7, 0))
         self.port = ttk.Entry(tunnel, textvariable=self.reverse_port, width=8, state="disabled")
         self.port.grid(row=1, column=1, sticky="w", pady=(7, 0))
-        ttk.Label(tunnel, text="Введите порт уже работающего туннеля на промежуточном сервере.",
-                  wraplength=440).grid(row=2, column=0, columnspan=2, sticky="w", pady=(7, 0))
+        ttk.Label(tunnel, text="Например, для SSH-службы VPS на порту 22 и туннеля -R 2222:localhost:22 "
+                  "укажите 22 в переходе VPS и 2222 здесь. Целью станет 127.0.0.1 на VPS. "
+                  "Введите реквизиты домашнего сервера в главном окне.",
+                  wraplength=490).grid(row=2, column=0, columnspan=2, sticky="w", pady=(7, 0))
+        self.preview = tk.StringVar(self.window)
+        self.reverse_port.trace_add("write", self._refresh_preview)
+        ttk.Label(body, textvariable=self.preview, wraplength=520).grid(
+            row=4, column=0, sticky="w", pady=(10, 0))
         footer = ttk.Frame(body)
-        footer.grid(row=4, column=0, sticky="e", pady=(12, 0))
+        footer.grid(row=5, column=0, sticky="e", pady=(12, 0))
         ttk.Button(footer, text="Применить маршрут", command=self._apply).pack(side="left", padx=(0, 6))
         ttk.Button(footer, text="Отмена", command=self.window.destroy).pack(side="left")
         self.window.bind("<Escape>", lambda _event: self.window.destroy())
@@ -114,6 +133,16 @@ class SSHRouteDialog:
         for name, enabled in availability.items():
             self.buttons[name].configure(state="normal" if enabled else "disabled")
         self.port.configure(state="normal" if self.reverse.get() else "disabled")
+        self._refresh_preview()
+
+    def _refresh_preview(self, *_args: object) -> None:
+        host, port = self.target_host, self.target_port
+        if self.reverse.get():
+            if not self.hops:
+                self.preview.set("Добавьте VPS, на котором слушает порт обратного туннеля.")
+                return
+            host, port = "127.0.0.1", self.reverse_port.get()
+        self.preview.set(preview_ssh_route(tuple(self.hops), host, port))
 
     def _remove(self) -> None:
         index = self._selected()
@@ -134,7 +163,7 @@ class SSHRouteDialog:
 
     def _edit_node(self, index: int | None = None) -> None:
         number = len(self.hops) if index is None else index
-        node = SSHJumpHost("", self.target_user) if index is None else self.hops[index]
+        node = SSHJumpHost("", "") if index is None else self.hops[index]
         previous = "вашего устройства" if not number else display_ssh_endpoint(
             self.hops[number - 1].host, self.hops[number - 1].port)
         editor = tk.Toplevel(self.window)
@@ -145,11 +174,13 @@ class SSHRouteDialog:
         body.grid(sticky="ew")
         editor.columnconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
-        ttk.Label(body, text=f"Укажите адрес, доступный с {previous}.", wraplength=480).grid(
+        ttk.Label(body, text=f"Укажите IP или DNS-имя, доступное с {previous}. "
+                  "Пользователь и порт должны относиться к этому переходу. Для стандартного SSH порт — 22.",
+                  wraplength=480).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
         fields = {}
         for row, (key, label, initial) in enumerate((
-            ("host", "SSH-адрес", node.host), ("user", "Пользователь", node.user),
+            ("host", "IP или DNS-имя перехода", node.host), ("user", "SSH-пользователь перехода", node.user),
             ("port", "Порт SSH", str(node.port)), ("identity", "Файл ключа (необязательно)", node.identity or ""),
             ("host_key_alias", "Имя ключа в known_hosts", node.host_key_alias or ""),
         ), 1):

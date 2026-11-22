@@ -27,7 +27,7 @@ from .installer import (InstallError, InstallFeatures, PreparedUpdate, ServerIns
 from .server_bundle_download import (PUBLISHED_SERVER_VERSION, PUBLISHED_SERVER_SOURCE_SHA256, cached_published_server_bundle,
                                      downloaded_server_bundle)
 from .ssh_profiles import OpenSSHProfiles, ProfileImportError
-from .ssh_route_dialog import SSHRouteDialog
+from .ssh_route_dialog import SSHRouteDialog, preview_ssh_route
 from .theme import CHOICES, LABELS, ThemeManager
 from .legal import ATTRIBUTION, SOURCE_URL, document, third_party_document, third_party_documents
 from .keygen import GeneratedKey
@@ -102,7 +102,7 @@ class Launcher:
         root.rowconfigure(0, weight=1)
         self.values: dict[str, tk.StringVar] = {}
         self.ssh_hops: tuple[SSHJumpHost, ...] = ()
-        self.ssh_route_summary = tk.StringVar(root, value="Напрямую")
+        self.ssh_route_summary = tk.StringVar(root, value="Этот компьютер → адрес и порт цели")
         self.status = tk.StringVar(value="Готово к подключению")
         self.events: queue.SimpleQueue[tuple[str, object]] = queue.SimpleQueue()
         self.tunnel: Tunnel | None = None
@@ -188,9 +188,9 @@ class Launcher:
         root.bind("<Button-5>", self._scroll_main)
         root.bind("<FocusIn>", self._reveal_main_focus)
         fields = [
-            ("host", "Сервер SSH", ""),
-            ("user", "Пользователь", ""),
-            ("port", "Порт SSH", "22"),
+            ("host", "IP или DNS-имя цели", ""),
+            ("user", "SSH-пользователь цели", ""),
+            ("port", "SSH-порт цели", "22"),
             ("identity", "Приватный ключ сервера", ""),
             ("host_key_alias", "Имя ключа сервера (необ.)", ""),
             ("local_port", "Локальный порт (0 = авто)", "0"),
@@ -212,19 +212,23 @@ class Launcher:
                     row=row, column=2, padx=(8, 0), pady=3
                 )
 
+        for key in ("host", "port"):
+            self.values[key].trace_add("write", self._refresh_ssh_route_summary)
         route = ttk.Frame(frame)
         route.grid(row=len(fields), column=0, columnspan=4, sticky="ew", pady=(8, 0))
         route.columnconfigure(1, weight=1)
         ttk.Label(route, text="Маршрут SSH").grid(row=0, column=0, sticky="w", padx=(0, 12))
         ttk.Label(route, textvariable=self.ssh_route_summary, wraplength=440).grid(row=0, column=1, sticky="w")
-        ttk.Button(route, text="Мастер…", command=lambda: self.open_ssh_route(guided=True)).grid(
+        ttk.Button(route, text="Через VPS или другой сервер…", command=lambda: self.open_ssh_route(guided=True)).grid(
             row=1, column=1, sticky="w", pady=(6, 0))
         ttk.Button(route, text="Расширенная форма…", command=lambda: self.open_ssh_route(guided=False)).grid(
             row=1, column=2, sticky="w", padx=(8, 0), pady=(6, 0))
 
         ttk.Label(
             frame,
-            text="SSH-пароль, пароль ключа и подтверждение нового ключа сервера появятся в отдельных окнах.",
+            text="Для прямого доступа укажите адрес и SSH-порт конечной машины, обычно 22. "
+                 "Реквизиты входа в Hub понадобятся при открытии панели. "
+                 "Пароль SSH и подтверждение ключа Connect запросит отдельно.",
             wraplength=470,
         ).grid(row=len(fields) + 1, column=0, columnspan=4, sticky="w", pady=(10, 5))
         self.main_footer = ttk.Frame(shell, padding=(0, 12, 0, 0))
@@ -985,12 +989,18 @@ class Launcher:
         if reverse_port is not None:
             self.values["host"].set("127.0.0.1")
             self.values["port"].set(str(reverse_port))
-        route = [display_ssh_endpoint(hop.host, hop.port) for hop in hops]
-        self.ssh_route_summary.set(" → ".join([*route, "Целевой сервер"]) if route else "Напрямую")
+        self._refresh_ssh_route_summary()
+
+    def _refresh_ssh_route_summary(self, *_args) -> None:
+        self.ssh_route_summary.set(preview_ssh_route(
+            self.ssh_hops, self.values["host"].get(), self.values["port"].get()
+        ))
 
     def open_ssh_route(self, *, guided: bool) -> None:
-        user = self.values["user"].get().strip()
-        SSHRouteDialog(self.root, self.theme, self.ssh_hops, user, self._apply_ssh_route, guided=guided)
+        SSHRouteDialog(
+            self.root, self.theme, self.ssh_hops, self.values["host"].get().strip(),
+            self.values["port"].get().strip(), self._apply_ssh_route, guided=guided,
+        )
 
     def _options(self, *, allow_chain: bool = True) -> ConnectionOptions:
         if not allow_chain and len(self.ssh_hops) > 1:
