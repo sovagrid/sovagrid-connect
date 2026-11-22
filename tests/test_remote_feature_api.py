@@ -70,5 +70,19 @@ class RemoteFeatureAPITests(unittest.TestCase):
             client.set_management({**expected,'revision':True}, True)
         client._operation.assert_not_called()
 
+    def test_terminal_cas_keeps_the_reviewed_command_gate(self):
+        client = self.client({})
+        expected = {k:v for k,v in self.policy().items() if k != 'enabled'}
+        expected.update(commands_enabled=False, terminal_access={'enabled':False,'mode':'legacy'})
+        change = {'revision':1,'terminal_access':{'enabled':True,'mode':'explicit'},'changed':True}
+        client._operation = Mock(return_value={**expected,**change})
+        self.assertEqual(client.set_terminal_permission(expected, True)['terminal_access'], change['terminal_access'])
+        client._operation.assert_called_once_with('POST', '/api/v1/servers/'+SID+'/agent-management/permissions',
+            {'enrollment_id':EID,'agent_token_sha256':'a'*64,'expected_revision':0,
+             'commands_enabled':False,'terminal_enabled':True})
+        client._operation.return_value['commands_enabled'] = True
+        with self.assertRaises(EnrollmentAPIError):
+            client.set_terminal_permission(expected, True)
+
 
 if __name__ == '__main__': unittest.main()

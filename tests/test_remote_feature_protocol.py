@@ -45,5 +45,18 @@ class RemoteFeatureProtocolTests(unittest.TestCase):
             rpc.call('target-features-status', {'protocol':1,'server_id':SID})
         self.assertEqual(caught.exception.code, 'INVALID_REQUEST')
 
+    def test_terminal_only_apply_requires_explicit_mode_and_keeps_files_dependent(self):
+        flags = {'commands':False,'terminal':True,'files':False}
+        reply = {**self.fixture(), 'current':flags, 'desired':flags, 'terminal_mode':'explicit'}
+        request = {'protocol':1,'server_id':SID,'enrollment_id':EID,'agent_token_sha256':'b'*64,
+                   'features':flags,'expected':reply['expected'],'permission':'terminal'}
+        self.assertEqual(validate_request('target-features-apply', request), request)
+        self.assertEqual(validate_reply('target-features-apply', reply, request=request), reply)
+        for variant in ({**request,'permission':'commands'}, {**request,'features':{**flags,'files':True}}):
+            with self.assertRaises(ProtocolError):
+                validate_request('target-features-apply', variant)
+        with self.assertRaises(ProtocolError):
+            validate_reply('target-features-apply', {**reply,'terminal_mode':'legacy'}, request=request)
+
 
 if __name__ == '__main__': unittest.main()
