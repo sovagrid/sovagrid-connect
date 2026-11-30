@@ -10,7 +10,7 @@ import json
 import re
 import shlex
 import subprocess
-from typing import Callable
+from typing import Callable, cast
 
 from .approved_manifest import ApprovedManifestMixin
 from .core import ConnectionOptions
@@ -63,7 +63,7 @@ SETTINGS_REASONS = frozenset((
 ))
 
 
-def _object(raw: bytes, *, maximum: int = 16384) -> dict:
+def _object(raw: bytes, *, maximum: int = 16384) -> dict[str, object]:
     if len(raw) > maximum:
         raise InstallError("Сервер прислал слишком большой VPN-ответ")
     try:
@@ -224,7 +224,7 @@ def awg_settings_patch(preview: AmneziaSettingsPreview, proposal: dict[str, str]
 
 class VpnSetupController(ApprovedManifestMixin):
     def __init__(self, options: ConnectionOptions, *, approved_manifest_sha256: str | tuple[str, ...] | None,
-                 popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  progress: Callable[[str], None] | None = None,
                  transport: PromotionController | None = None) -> None:
         self.transport = transport or PromotionController(
@@ -246,7 +246,7 @@ class VpnSetupController(ApprovedManifestMixin):
                 "protocol": 1, "manifest_sha256": self.manifest, "feature": feature}:
             raise InstallError("VPN-код сервера не совпадает с проверенным выпуском. Сервер не изменён")
 
-    def _module(self, module: str, args: tuple[str, ...], *, timeout: int = 90) -> dict | list:
+    def _module(self, module: str, args: tuple[str, ...], *, timeout: int = 90) -> dict[str, object] | list[object]:
         if module not in ("sovagrid_vpn.routing", "sovagrid_vpn.amnezia_install", "sovagrid_vpn.manage"):
             raise InstallError("Неизвестная VPN-команда")
         command = ("cd /opt/sovagrid-vpn && " + self.transport._privileged +
@@ -269,11 +269,16 @@ class VpnSetupController(ApprovedManifestMixin):
     def instances(self) -> tuple[str, ...]:
         self._source("routing")
         rows = self._module("sovagrid_vpn.manage", ("instances",))
-        if len(rows) > 64 or any(not isinstance(row, dict) or
-                                 not isinstance(row.get("name"), str) or
-                                 INSTANCE.fullmatch(row["name"]) is None for row in rows):
+        if not isinstance(rows, list) or len(rows) > 64:
             raise InstallError("Сервер прислал неверный список VPN-инстансов")
-        names = [row["name"] for row in rows]
+        names: list[str] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise InstallError("Сервер прислал неверный список VPN-инстансов")
+            name = row.get("name")
+            if not isinstance(name, str) or INSTANCE.fullmatch(name) is None:
+                raise InstallError("Сервер прислал неверный список VPN-инстансов")
+            names.append(name)
         if len(set(names)) != len(names):
             raise InstallError("В списке VPN-инстансов есть повторы")
         return tuple(sorted(names))
@@ -307,14 +312,15 @@ class VpnSetupController(ApprovedManifestMixin):
                 "SERVICE_CHANGED": "После установки nftables.service не остался выключенным. "
                                    "Проверьте firewall сервера перед продолжением.",
             }
-            reason = value.get("error") if isinstance(value.get("error"), str) else ""
+            error_code = value.get("error")
+            reason = error_code if isinstance(error_code, str) else ""
             raise InstallError(reasons.get(reason, "Не удалось подтвердить безопасную установку nftables."))
         keys = {"ok", "protocol", "state_revision", "package",
                 "nft_version", "service_enabled", "service_active"}
         if set(value) == keys | {"ubuntu_version"}:
-            distribution, version = "ubuntu", value["ubuntu_version"]
+            distribution, version = "ubuntu", cast(str, value["ubuntu_version"])
         elif set(value) == keys | {"distribution", "version"}:
-            distribution, version = value["distribution"], value["version"]
+            distribution, version = cast(str, value["distribution"]), cast(str, value["version"])
         else:
             raise InstallError("Сервер прислал неверное состояние nftables")
         try:
@@ -331,7 +337,7 @@ class VpnSetupController(ApprovedManifestMixin):
                     not value["nft_version"].startswith("nftables v") or
                     len(value["nft_version"]) > 128))):
             raise InstallError("Сервер прислал неверное состояние nftables")
-        return NftablesState(self.options, self.manifest, value["state_revision"],
+        return NftablesState(self.options, self._required_manifest(), value["state_revision"],
                              distribution, version, value["package"], value["nft_version"],
                              value["service_enabled"], value["service_active"])
 
@@ -359,18 +365,19 @@ class VpnSetupController(ApprovedManifestMixin):
             raise InstallError("После установки состояние nftables изменилось; проверьте сервер")
         return installed
 
-    def _routing_state(self, name: str, value: dict) -> RoutingState:
+    def _routing_state(self, name: str, value: dict[str, object] | list[object]) -> RoutingState:
         keys = {"name", "armed", "routing_configured", "recovery_required", "forwarding",
                 "nat", "upstream_firewall_unverified", "state_revision"}
-        if (set(value) != keys or value["name"] != name or
+        if (not isinstance(value, dict) or set(value) != keys or value["name"] != name or
                 not isinstance(value["state_revision"], str) or SHA.fullmatch(value["state_revision"]) is None or
                 any(type(value[key]) is not bool for key in keys -
                     {"name", "state_revision"}) or
                 value["upstream_firewall_unverified"] is not True):
             raise InstallError("Сервер прислал неверное состояние VPN-маршрута")
-        return RoutingState(self.options, self.manifest, name, value["state_revision"],
-                            value["armed"], value["routing_configured"],
-                            value["recovery_required"], value["forwarding"], value["nat"])
+        return RoutingState(self.options, self._required_manifest(), name, value["state_revision"],
+                            cast(bool, value["armed"]), cast(bool, value["routing_configured"]),
+                            cast(bool, value["recovery_required"]), cast(bool, value["forwarding"]),
+                            cast(bool, value["nat"]))
 
     def routing_preview(self, name: str) -> RoutingState:
         if not isinstance(name, str) or INSTANCE.fullmatch(name) is None:
@@ -404,11 +411,11 @@ class VpnSetupController(ApprovedManifestMixin):
             raise InstallError("Отключение полного маршрута не подтвердилось")
         return result
 
-    def _amnezia_state(self, target: str, value: dict) -> AmneziaState:
+    def _amnezia_state(self, target: str, value: dict[str, object] | list[object]) -> AmneziaState:
         keys = {"schema_version", "action", "writes", "selected_target", "marker",
                 "other_marker", "socket_active", "service_active", "installer_ready",
                 "installed_current", "can_arm", "target"}
-        if set(value) not in (keys, keys | {"reason"}):
+        if not isinstance(value, dict) or set(value) not in (keys, keys | {"reason"}):
             raise InstallError("Сервер прислал неверный статус Amnezia")
         if (type(value["schema_version"]) is not int or value["schema_version"] != 1 or
                 value["action"] != "preview" or value["writes"] is not False or
@@ -438,10 +445,11 @@ class VpnSetupController(ApprovedManifestMixin):
             raise InstallError("Сервер прислал неверный контейнер Amnezia")
         if value["can_arm"] and (not ready or not value["installed_current"] or value["marker"] != "absent"):
             raise InstallError("Сервер прислал противоречивый статус Amnezia")
-        return AmneziaState(self.options, self.manifest, target, value["marker"],
-                            value["other_marker"], value["socket_active"], value["service_active"],
-                            value["installer_ready"], value["installed_current"],
-                            value["can_arm"], ready, container, clients)
+        return AmneziaState(self.options, self._required_manifest(), target, value["marker"],
+                            value["other_marker"], cast(bool, value["socket_active"]),
+                            cast(bool, value["service_active"]), cast(bool, value["installer_ready"]),
+                            cast(bool, value["installed_current"]), cast(bool, value["can_arm"]),
+                            ready, container, clients)
 
     def amnezia_preview(self, target: str) -> AmneziaState:
         if target not in TARGETS:
@@ -481,10 +489,10 @@ class VpnSetupController(ApprovedManifestMixin):
                     not value["awg3_runtime_verified"] or value["reason"] is not None)):
             raise InstallError("Сервер прислал противоречивое разрешение AWG3")
         return AmneziaSettingsAccess(
-            self.options, self.manifest, value["settings_marker"], value["peer_marker"],
-            value["socket_active"], value["target_ready"], value["container_id"],
-            value["configured_clients"], value["awg3_runtime_verified"],
-            value["can_arm"], value["reason"])
+            self.options, self._required_manifest(), value["settings_marker"], value["peer_marker"],
+            cast(bool, value["socket_active"]), cast(bool, value["target_ready"]), value["container_id"],
+            value["configured_clients"], cast(bool, value["awg3_runtime_verified"]),
+            cast(bool, value["can_arm"]), value["reason"])
 
     def _same_settings_access(self, reviewed: AmneziaSettingsAccess) -> None:
         if (not isinstance(reviewed, AmneziaSettingsAccess) or
@@ -540,7 +548,7 @@ class VpnSetupController(ApprovedManifestMixin):
 
     def _amnezia_admin(self, action: str, target: str,
                        preview: AmneziaEnrollmentPreview | None = None, *,
-                       plan: tuple[AmneziaSettingsPreview, dict[str, str]] | None = None) -> dict:
+                       plan: tuple[AmneziaSettingsPreview, dict[str, str]] | None = None) -> dict[str, object]:
         if (target not in TARGETS or
                 action not in ("enroll-preview", "enroll", "settings-preview", "settings-plan") or
                 (action == "enroll") is not (preview is not None) or
@@ -579,14 +587,14 @@ class VpnSetupController(ApprovedManifestMixin):
         if (set(value) != SETTINGS_FIELDS or value["target"] != target or
                 value["container_id"] != reviewed.container_id or
                 not isinstance(value["image_id"], str) or IMAGE_ID.fullmatch(value["image_id"]) is None or
-                any(not isinstance(value[name], str) or SHA.fullmatch(value[name]) is None
+                any(not isinstance((digest := value[name]), str) or SHA.fullmatch(digest) is None
                     for name in ("config_sha256", "table_sha256")) or
                 (value["protocol"], value["interface"]) != expected or
-                any(type(value[name]) is not int or not 0 <= value[name] <= maximum
+                any(type(number := value[name]) is not int or not 0 <= number <= maximum
                     for name, maximum in (("generation", 1_000_000_000),
                                           ("configured_clients", 2048), ("managed_clients", 2048),
                                           ("external_clients", 2048))) or
-                value["configured_clients"] != value["managed_clients"] + value["external_clients"] or
+                value["configured_clients"] != cast(int, value["managed_clients"]) + cast(int, value["external_clients"]) or
                 type(value["listen_port"]) is not int or not 1 <= value["listen_port"] <= 65535 or
                 any(type(value[name]) is not bool for name in (
                     "awg_parameters_runtime_verified", "header_protection_key_present",
@@ -622,12 +630,13 @@ class VpnSetupController(ApprovedManifestMixin):
                                             value["awg3_required_parameters_present"])):
             raise error
         return AmneziaSettingsPreview(
-            target, value["container_id"], value["image_id"], value["config_sha256"],
-            value["table_sha256"], value["generation"], value["protocol"],
-            value["interface"], value["listen_port"], str(address), str(network),
-            value["configured_clients"], value["managed_clients"], value["external_clients"],
-            tuple(sorted(parameters.items())), value["header_protection_key_present"],
-            value["awg3_required_parameters_present"])
+            target, value["container_id"], value["image_id"], cast(str, value["config_sha256"]),
+            cast(str, value["table_sha256"]), cast(int, value["generation"]), cast(str, value["protocol"]),
+            cast(str, value["interface"]), value["listen_port"], str(address), str(network),
+            value["configured_clients"], cast(int, value["managed_clients"]),
+            cast(int, value["external_clients"]), tuple(sorted(parameters.items())),
+            cast(bool, value["header_protection_key_present"]),
+            cast(bool, value["awg3_required_parameters_present"]))
 
     def amnezia_settings_plan(self, reviewed: AmneziaState, preview: AmneziaSettingsPreview,
                               proposal: dict[str, str]) -> AmneziaSettingsPlan:
@@ -684,7 +693,7 @@ class VpnSetupController(ApprovedManifestMixin):
                 CONTAINER_ID.fullmatch(value["container_id"]) is None or
                 not isinstance(value["image_id"], str) or
                 IMAGE_ID.fullmatch(value["image_id"]) is None or
-                any(not isinstance(value[name], str) or SHA.fullmatch(value[name]) is None
+                any(not isinstance((digest := value[name]), str) or SHA.fullmatch(digest) is None
                     for name in ("config_sha256", "table_sha256")) or
                 type(value["configured_clients"]) is not int or
                 not 0 <= value["configured_clients"] <= 4096 or
@@ -701,9 +710,9 @@ class VpnSetupController(ApprovedManifestMixin):
         if str(network) != value["server_subnet"]:
             raise InstallError("Сервер прислал неверную VPN-подсеть")
         return AmneziaEnrollmentPreview(
-            self.options, self.manifest, target, value["container_id"], value["image_id"],
-            value["config_sha256"], value["table_sha256"], value["configured_clients"],
-            value["protocol"], value["interface"], value["listen_port"],
+            self.options, self._required_manifest(), target, value["container_id"], value["image_id"],
+            cast(str, value["config_sha256"]), cast(str, value["table_sha256"]), value["configured_clients"],
+            cast(str, value["protocol"]), cast(str, value["interface"]), value["listen_port"],
             value["server_subnet"])
 
     def amnezia_enroll(self, reviewed: AmneziaEnrollmentPreview) -> AmneziaState:
@@ -776,7 +785,8 @@ class VpnSetupController(ApprovedManifestMixin):
             raise InstallError("Брокер выбранной цели не включён")
         result = self._module("sovagrid_vpn.amnezia_install", (
             "disarm", "--target", reviewed.target), timeout=150)
-        if (set(result) != {"action", "marker", "selected_target", "service_may_remain_running"} or
+        if (not isinstance(result, dict) or
+                set(result) != {"action", "marker", "selected_target", "service_may_remain_running"} or
                 result["action"] != "disarmed" or result["marker"] != "absent" or
                 result["selected_target"] != reviewed.target or
                 result["service_may_remain_running"] is not True):

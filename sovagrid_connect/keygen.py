@@ -9,6 +9,7 @@ They are never arguments, environment values, Python parameters, or logs.
 from __future__ import annotations
 
 import base64
+import builtins
 import csv
 import hashlib
 import io
@@ -25,6 +26,8 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from collections.abc import Callable
+from typing import TypedDict
 
 from .askpass import helper_path
 from .core import TunnelError
@@ -32,6 +35,13 @@ from .core import TunnelError
 
 MAX_KEY_BYTES = 64 * 1024
 COMMENT = "sovagrid-connect"
+
+
+class _WindowsRunOptions(TypedDict):
+    stdin: int
+    stderr: int
+    timeout: int
+    creationflags: int
 
 
 class KeyGenerationError(TunnelError):
@@ -61,8 +71,10 @@ def _windows_tool(name: str) -> str:
 
 def _protect_windows_directory(path: Path) -> str:
     """Restrict the fresh staging directory before private material is created."""
-    options = {"stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
-               "timeout": 10, "creationflags": subprocess.CREATE_NO_WINDOW}
+    options: _WindowsRunOptions = {
+        "stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+        "timeout": 10, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW"),
+    }
     try:
         identity = subprocess.run([_windows_tool("whoami.exe"), "/user", "/fo", "csv", "/nh"],
                                   stdout=subprocess.PIPE, **options)
@@ -95,7 +107,7 @@ def _protect_windows_private_file(path: Path, sid: str) -> None:
         for options in (("/reset",), ("/inheritance:r", "/grant:r", "*" + sid + ":F")):
             result = subprocess.run([_windows_tool("icacls.exe"), str(path), *options],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+                timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW"))
             if result.returncode:
                 raise ValueError()
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -107,7 +119,7 @@ class _Reader:
         self.data, self.offset = data, 0
 
     def uint32(self) -> int:
-        return struct.unpack(">I", self.bytes(4))[0]
+        return int(struct.unpack(">I", self.bytes(4))[0])
 
     def bytes(self, length: int) -> bytes:
         if length < 0 or length > len(self.data) - self.offset:
@@ -116,7 +128,7 @@ class _Reader:
         self.offset += length
         return result
 
-    def string(self, maximum: int) -> bytes:
+    def string(self, maximum: int) -> builtins.bytes:
         size = self.uint32()
         if size > maximum:
             raise ValueError()
@@ -175,8 +187,11 @@ def _unlink_same(path: Path, source: Path) -> None:
 
 
 class KeyGenerator:
-    def __init__(self, *, ssh_keygen: str = "ssh-keygen", popen=subprocess.Popen,
-                 askpass=helper_path):
+    def __init__(
+        self, *, ssh_keygen: str = "ssh-keygen",
+        popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
+        askpass: Callable[[str], str] = helper_path,
+    ) -> None:
         self.ssh_keygen = ssh_keygen
         self._popen, self._askpass = popen, askpass
         self._cancelled = threading.Event()
@@ -186,14 +201,14 @@ class KeyGenerator:
         self._cancelled.set()
 
     @staticmethod
-    def _stop(process) -> None:
+    def _stop(process: subprocess.Popen[bytes]) -> None:
         if process.poll() is not None:
             return
         try:
             if os.name == "nt":
                 subprocess.run([_windows_tool("taskkill.exe"), "/PID", str(process.pid), "/T", "/F"],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+                               timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW"))
             else:
                 os.killpg(process.pid, signal.SIGTERM)
             try:
@@ -209,10 +224,13 @@ class KeyGenerator:
             process.wait(timeout=2)
 
     def _run(self, argv: list[str], env: dict[str, str], timeout: float) -> None:
-        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-                   "stderr": subprocess.DEVNULL, "env": env}
+        options: dict[str, object] = {
+            "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL, "env": env,
+        }
         if os.name == "nt":
-            options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+            options["creationflags"] = (getattr(subprocess, "CREATE_NO_WINDOW")
+                                        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP"))
         else:
             options["start_new_session"] = True
         process = self._popen(argv, **options)

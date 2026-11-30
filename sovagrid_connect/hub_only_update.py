@@ -12,7 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shlex
@@ -195,7 +194,7 @@ class HubOnlyPrepared:
     preview: HubOnlyPreview
 
 
-def _json(raw: bytes, keys: set[str]) -> dict:
+def _json(raw: bytes, keys: set[str]) -> dict[str, object]:
     if len(raw) > 4096:
         raise InstallError('Сервер прислал слишком большой ответ об обновлении локального Hub')
     try:
@@ -234,7 +233,7 @@ def _manifest(bundle: Path) -> str:
 
 class HubOnlyUpdateController:
     def __init__(self, options: ConnectionOptions, *, approved_archive_sha256: str | None,
-                 popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  progress: Callable[[str], None] | None = None,
                  transport: PromotionController | None = None) -> None:
         if approved_archive_sha256 is not None and _SHA.fullmatch(approved_archive_sha256) is None:

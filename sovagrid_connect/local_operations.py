@@ -85,8 +85,8 @@ class LocalOperationsState:
     state_revision: str | None
 
 
-def _unique(pairs: list[tuple[str, object]]) -> dict:
-    result: dict = {}
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
     for key, value in pairs:
         if key in result:
             raise ValueError("duplicate JSON key")
@@ -94,7 +94,7 @@ def _unique(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def _json(raw: bytes) -> dict:
+def _json(raw: bytes) -> dict[str, object]:
     if len(raw) > 4096:
         raise InstallError("Ответ локального Agent слишком велик")
     try:
@@ -116,7 +116,7 @@ def _flags(value: object) -> tuple[bool, bool]:
 
 class LocalOperationsController(ApprovedManifestMixin):
     def __init__(self, options: ConnectionOptions, *, approved_manifest_sha256: str | tuple[str, ...] | None,
-                 popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  progress: Callable[[str], None] | None = None,
                  transport: PromotionController | None = None) -> None:
         self.transport = transport or PromotionController(

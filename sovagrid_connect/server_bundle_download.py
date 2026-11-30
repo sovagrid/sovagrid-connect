@@ -11,10 +11,12 @@ import stat
 import tempfile
 import time
 from contextlib import contextmanager
-from typing import Callable, Iterator
+from typing import IO, Callable
+from collections.abc import Iterator
 from urllib.error import HTTPError, URLError
+from http.client import HTTPMessage
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, OpenerDirector, Request, build_opener
 
 from . import __version__
 from .installer import InstallError, MAX_ARCHIVE_BYTES, verify_bundle
@@ -52,15 +54,18 @@ class _ReleaseRedirectHandler(HTTPRedirectHandler):
         super().__init__()
         self._redirects = 0
 
-    def redirect_request(self, request, response, code, message, headers, new_url):
+    def redirect_request(
+        self, req: Request, fp: IO[bytes], code: int, msg: str,
+        headers: HTTPMessage, newurl: str,
+    ) -> Request | None:
         self._redirects += 1
-        if self._redirects > 2 or not _approved_url(new_url, asset=True):
+        if self._redirects > 2 or not _approved_url(newurl, asset=True):
             raise InstallError("GitHub перенаправил скачивание на неподтверждённый адрес")
-        return super().redirect_request(request, response, code, message, headers, new_url)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _download_into(destination: Path, *, progress: Callable[[str], None] | None = None,
-                   opener=None) -> None:
+                   opener: OpenerDirector | None = None) -> None:
     opener = opener or build_opener(_ReleaseRedirectHandler())
     request = Request(PUBLISHED_SERVER_SOURCE_URL, headers={
         "User-Agent": f"SovaGrid-Connect/{__version__}",
@@ -119,7 +124,7 @@ def _download_into(destination: Path, *, progress: Callable[[str], None] | None 
 
 @contextmanager
 def downloaded_server_bundle(*, progress: Callable[[str], None] | None = None,
-                             opener=None) -> Iterator[Path]:
+                             opener: OpenerDirector | None = None) -> Iterator[Path]:
     """Keep the checked archive alive until ``ServerInstaller.install`` returns."""
     with tempfile.TemporaryDirectory(prefix="sovagrid-release-") as directory:
         destination = Path(directory) / "server-source.tar.gz"
@@ -128,7 +133,7 @@ def downloaded_server_bundle(*, progress: Callable[[str], None] | None = None,
 
 
 def cached_published_server_bundle(*, progress: Callable[[str], None] | None = None,
-                                   opener=None, cache_dir: Path | None = None) -> Path:
+                                   opener: OpenerDirector | None = None, cache_dir: Path | None = None) -> Path:
     """Return a persistent, verified copy for the multi-step update dialog.
 
     The first-install context manager can delete its file when installation
@@ -141,12 +146,13 @@ def cached_published_server_bundle(*, progress: Callable[[str], None] | None = N
     if not stat.S_ISDIR(info.st_mode) or (os.name != "nt" and info.st_mode & 0o077):
         raise InstallError("Каталог сохранённых пакетов должен быть доступен только текущему пользователю")
     destination = root / f"{PUBLISHED_SERVER_SOURCE_SHA256}.tar.gz"
+    cached_info: os.stat_result | None = None
     try:
-        info = destination.lstat()
+        cached_info = destination.lstat()
     except FileNotFoundError:
-        info = None
-    if info is not None and stat.S_ISREG(info.st_mode) and (os.name == "nt" or not info.st_mode & 0o077):
-        if 0 < info.st_size <= MAX_ARCHIVE_BYTES and _sha256_file(destination) == PUBLISHED_SERVER_SOURCE_SHA256:
+        pass
+    if cached_info is not None and stat.S_ISREG(cached_info.st_mode) and (os.name == "nt" or not cached_info.st_mode & 0o077):
+        if 0 < cached_info.st_size <= MAX_ARCHIVE_BYTES and _sha256_file(destination) == PUBLISHED_SERVER_SOURCE_SHA256:
             verify_bundle(destination)
             if progress:
                 progress("Проверенный серверный пакет уже сохранён в приложении")

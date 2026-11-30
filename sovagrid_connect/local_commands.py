@@ -34,7 +34,7 @@ class LocalCommandsState:
 
 class LocalCommandsController(ApprovedManifestMixin):
     def __init__(self, options: ConnectionOptions, *, approved_manifest_sha256: str | tuple[str, ...] | None,
-                 popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  progress: Callable[[str], None] | None = None,
                  transport: PromotionController | None = None) -> None:
         self.transport = transport or PromotionController(
@@ -86,7 +86,7 @@ class LocalCommandsController(ApprovedManifestMixin):
                 raise ValueError("noncanonical UUID")
         except ValueError as exc:
             raise InstallError("Сервер прислал неверный ID локального Agent") from exc
-        return LocalCommandsState(self.options, manifest, value["local_server_id"],
+        return LocalCommandsState(self.options, self._required_manifest(), value["local_server_id"],
                                   value["commands_enabled"], True, value["state_revision"])
 
     def preview(self) -> LocalCommandsState:

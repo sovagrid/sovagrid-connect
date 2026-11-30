@@ -16,9 +16,12 @@ import shlex
 import stat
 import sys
 import threading
-from typing import Callable
+from typing import Callable, cast
 
 from .installer import InstallError
+from .promotion import PromotionController
+from .host_backup_types import PortableReceipt
+from .windows_types import NativeLibrary
 from .release_feed_remote import SOURCE_PROOF
 
 
@@ -122,7 +125,7 @@ def _write_all(fd: int, value: bytes) -> None:
         view = view[written:]
 
 
-def _unique(pairs: list[tuple[str, object]]) -> dict:
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     value = {}
     for key, item in pairs:
         if key in value:
@@ -131,7 +134,7 @@ def _unique(pairs: list[tuple[str, object]]) -> dict:
     return value
 
 
-def _read_metadata(fd: int, size: int, digest: str, limit: int) -> dict:
+def _read_metadata(fd: int, size: int, digest: str, limit: int) -> dict[str, object]:
     before = os.fstat(fd)
     if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or
             before.st_size != size or not 0 < size <= limit):
@@ -158,8 +161,8 @@ def _read_metadata(fd: int, size: int, digest: str, limit: int) -> dict:
     return value
 
 
-def _check_metadata(kind: str, value: dict, archive: dict,
-                    image_bytes: int, receipt: dict) -> None:
+def _check_metadata(kind: str, value: dict[str, object], archive: dict[str, object],
+                    image_bytes: int, receipt: PortableReceipt) -> None:
     if kind == "host_manifest":
         expected = {**archive, "protocol": "sovagrid-host-backup-v1",
                     "sha256": receipt["host_archive_sha256"],
@@ -181,9 +184,10 @@ def _check_metadata(kind: str, value: dict, archive: dict,
                           datetime.fromisoformat(stamp).utcoffset() == timedelta(0))
         except ValueError:
             valid_time = False
+        files = value.get("files")
         valid = (set(value) == IMAGE_MANIFEST_FIELDS and valid_time and
                  type(value.get("bytes")) is int and
-                 type(value.get("files")) is int and 0 < value["files"] <= 20_000 and
+                 type(files) is int and 0 < files <= 20_000 and
                  all(value.get(name) == expected for name, expected in fixed.items()))
     else:
         raise InstallError("Неизвестный манифест переносимой копии")
@@ -191,7 +195,7 @@ def _check_metadata(kind: str, value: dict, archive: dict,
         raise InstallError("Манифест переносимой копии не соответствует квитанции")
 
 
-def _stream_remote(transport, kind: str, identity: str, manifest: str,
+def _stream_remote(transport: PromotionController, kind: str, identity: str, manifest: str,
                    expected_size: int, expected_sha256: str, output_fd: int,
                    progress: Callable[[str], None]) -> tuple[int, str]:
     metadata = kind in METADATA_LIMITS
@@ -348,12 +352,15 @@ def _windows_destination(destination: Path) -> os.stat_result:
 def _windows_publish(stage: Path, final: Path) -> None:
     # MOVEFILE_WRITE_THROUGH without MOVEFILE_REPLACE_EXISTING. Both paths
     # share a parent, so Windows performs an exclusive same-volume rename.
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    library = cast(Callable[..., NativeLibrary], getattr(ctypes, "WinDLL"))
+    kernel = library("kernel32", use_last_error=True)
     kernel.MoveFileExW.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p,
                                    ctypes.c_ulong)
     kernel.MoveFileExW.restype = ctypes.c_int
     if not kernel.MoveFileExW(str(stage), str(final), 0x8):
-        raise ctypes.WinError(ctypes.get_last_error())
+        error = cast(Callable[[int], OSError], getattr(ctypes, "WinError"))
+        get_last_error = cast(Callable[[], int], getattr(ctypes, "get_last_error"))
+        raise error(get_last_error())
 
 
 def _filenames(archive_id: str) -> tuple[str, ...]:
@@ -362,7 +369,7 @@ def _filenames(archive_id: str) -> tuple[str, ...]:
 
 
 def _parts(archive_id: str, archive_bytes: int, image_bytes: int,
-           receipt: dict) -> tuple[tuple[str, str, int, str], ...]:
+           receipt: PortableReceipt) -> tuple[tuple[str, str, int, str], ...]:
     return ((archive_id + ".manifest.json", "host_manifest",
              MAX_HOST_MANIFEST_BYTES, ZERO_DIGEST),
             (archive_id + ".tar.gz", "host", archive_bytes,
@@ -390,9 +397,9 @@ def _windows_cleanup(folder: Path, original: os.stat_result,
     folder.rmdir()
 
 
-def _export_windows(transport, destination: Path, *, archive_id: str,
-                    archive_bytes: int, image_bytes: int, receipt: dict,
-                    archive_record: dict,
+def _export_windows(transport: PromotionController, destination: Path, *, archive_id: str,
+                    archive_bytes: int, image_bytes: int, receipt: PortableReceipt,
+                    archive_record: dict[str, object],
                     raw_receipt: bytes, current_manifest_sha256: str,
                     progress: Callable[[str], None]) -> Path:
     try:
@@ -485,9 +492,9 @@ def _cleanup(parent_fd: int, stage_fd: int, name: str,
         pass
 
 
-def export_portable_files(transport, destination: Path, *, archive_id: str,
-                          archive_bytes: int, image_bytes: int, receipt: dict,
-                          archive_record: dict,
+def export_portable_files(transport: PromotionController, destination: Path, *, archive_id: str,
+                          archive_bytes: int, image_bytes: int, receipt: PortableReceipt,
+                          archive_record: dict[str, object],
                           current_manifest_sha256: str,
                           progress: Callable[[str], None]) -> Path:
     """Publish only a fully synced and hash-matched pair in a new private folder."""

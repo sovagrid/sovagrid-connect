@@ -37,7 +37,7 @@ ERRORS = {
 }
 
 
-def _object(raw: bytes, maximum: int = 16384) -> dict:
+def _object(raw: bytes, maximum: int = 16384) -> dict[str, object]:
     if len(raw) > maximum:
         raise InstallError("Сервер прислал слишком большой ответ о службах")
     try:
@@ -92,12 +92,12 @@ class ServiceSetupState:
     policy: tuple[tuple[str, tuple[str, ...]], ...] | None
     socket_enabled: str
     socket_active: str
-    plan: tuple | None = None
+    plan: tuple[tuple[str, ...], bool, bool, bool] | None = None
 
 
 class ServiceSetupController(ApprovedManifestMixin):
     def __init__(self, options: ConnectionOptions, *, approved_manifest_sha256: str | tuple[str, ...] | None,
-                 popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  progress: Callable[[str], None] | None = None,
                  transport: PromotionController | None = None) -> None:
         self.transport = transport or PromotionController(
@@ -121,7 +121,7 @@ class ServiceSetupController(ApprovedManifestMixin):
             raise InstallError("Код Agent на сервере не совпадает с проверенным выпуском. Сервер не изменён")
 
     def _command(self, profile: str, action: str, *, policy: bytes | None = None,
-                 expected: str | None = None) -> dict:
+                 expected: str | None = None) -> dict[str, object]:
         if (profile not in PROFILES or action not in {"preview", "arm", "disarm"} or
                 (action == "arm" and policy is None) or
                 (action == "preview" and expected is not None) or
@@ -138,11 +138,12 @@ class ServiceSetupController(ApprovedManifestMixin):
                                             timeout=150 if action != "preview" else 60)
         value = _object(raw)
         if code != 0 or value.get("ok") is not True:
-            reason = value.get("error") if isinstance(value.get("error"), str) else ""
+            error_code = value.get("error")
+            reason = error_code if isinstance(error_code, str) else ""
             raise InstallError(ERRORS.get(reason, "Сервер не подтвердил изменение служб. Повторите проверку."))
         return value
 
-    def _state(self, profile: str, value: dict, *, planned: bool,
+    def _state(self, profile: str, value: dict[str, object], *, planned: bool,
                selected_top: bool = False) -> ServiceSetupState:
         keys = {"ok", "state_revision", "armed", "sockets", "profiles", "policy_status", "policy"}
         if planned:
@@ -186,7 +187,7 @@ class ServiceSetupController(ApprovedManifestMixin):
             plan = (tuple(candidate["install_units"]), candidate["change_policy"],
                     candidate["enable_socket"], candidate["configure_local_agent"])
         socket = value["sockets"][profile]
-        return ServiceSetupState(self.options, self.approved_manifest_sha256, profile,
+        return ServiceSetupState(self.options, self._required_manifest(), profile,
                                  value["state_revision"], selected["armed"],
                                  None if selected["policy"] is None else _units(selected["policy"]),
                                  socket[0], socket[1], plan)
@@ -237,7 +238,7 @@ class ServiceSetupController(ApprovedManifestMixin):
             lines = raw.decode("utf-8").splitlines()
         except UnicodeError as exc:
             raise InstallError("Сервер прислал неверный список служб") from exc
-        names = set()
+        names: set[str] = set()
         for line in lines:
             if len(names) >= 2048:
                 break

@@ -69,11 +69,11 @@ class AutoUpdatePolicy:
         cls, options: ConnectionOptions, archive: Path, sha256: str,
         current_manifest: str, *, enabled: bool = False,
         window_start_utc: int = 0, window_end_utc: int = 24,
-    ) -> "AutoUpdatePolicy":
+    ) -> AutoUpdatePolicy:
         return cls(1, target_id(options), str(archive), sha256, current_manifest,
                    enabled, window_start_utc, window_end_utc).validated()
 
-    def validated(self) -> "AutoUpdatePolicy":
+    def validated(self) -> AutoUpdatePolicy:
         if type(self.format) is not int or self.format != 1:
             raise AutoUpdateError("Неподдерживаемый формат настройки обновлений")
         if (not isinstance(self.target_id, str) or not _DIGEST.fullmatch(self.target_id)

@@ -24,6 +24,7 @@ VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0
 
 def approved_manifests(value: str | tuple[str, ...] | None) -> tuple[str, ...]:
     """Normalize the small, reviewed source allowlist before any SSH action."""
+    values: tuple[str, ...]
     if value is None:
         values = ()
     elif isinstance(value, str):
@@ -56,7 +57,7 @@ class ReleaseFeedState:
 
 class ReleaseFeedController:
     def __init__(self, options: ConnectionOptions, *, approved_manifest_sha256: str | tuple[str, ...] | None,
-                 popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  progress: Callable[[str], None] | None = None,
                  transport: PromotionController | None = None) -> None:
         approved = approved_manifests(approved_manifest_sha256)

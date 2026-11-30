@@ -7,8 +7,12 @@ import ipaddress
 import json
 import re
 import time
+from collections.abc import Callable, Iterable, Mapping
+from typing import Literal, Optional, cast, overload
 
 from .agent_rpc import AgentRPC, RPCError, _REMOTE_COMMON
+from .core import ConnectionOptions
+from .public_web_types import PublicWebConfig, PublicWebReply, PublicWebRequest
 
 MAX_WIRE = 4096
 HELPER = "sovagrid-blueprint/deploy/public_web.py"
@@ -47,26 +51,41 @@ REMOTE_ERRORS = frozenset(("INVALID_REQUEST", "UNMANAGED", "SOURCE_UNTRUSTED", "
 
 
 class PublicWebError(RuntimeError):
-    def __init__(self, code):
+    def __init__(self, code: object) -> None:
         self.code = code if isinstance(code, str) and code in ERRORS else "INVALID_REPLY"
         super().__init__(ERRORS[self.code])
 
 
-def _require(condition, code="INVALID_REPLY"):
+def _require(condition: object, code: str = "INVALID_REPLY") -> None:
     if not condition:
         raise PublicWebError(code)
 
 
-def _hash(value, *, nullable=False, code="INVALID_REPLY"):
+@overload
+def _hash(value: object, *, nullable: Literal[True], code: str = "INVALID_REPLY") -> str | None: ...
+
+
+@overload
+def _hash(value: object, *, nullable: Literal[False] = False, code: str = "INVALID_REPLY") -> str: ...
+
+
+@overload
+def _hash(value: object, *, nullable: bool, code: str = "INVALID_REPLY") -> str | None: ...
+
+
+def _hash(value: object, *, nullable: bool = False, code: str = "INVALID_REPLY") -> str | None:
     _require(nullable and value is None or isinstance(value, str)
              and re.fullmatch(r"[0-9a-f]{64}", value) is not None, code)
-    return value
+    return cast(Optional[str], value)
 
 
-def validate_config(value, *, code="INVALID_REQUEST", allow_staging=False):
+def validate_config(
+    value: object, *, code: str = "INVALID_REQUEST", allow_staging: bool = False,
+) -> PublicWebConfig:
     required = {"mode", "address", "acme_environment"}
     _require(isinstance(value, dict) and required <= set(value)
              and set(value) <= required | {"panel_path", "root_behavior"}, code)
+    value = cast(dict[str, object], value)
     mode, address = value["mode"], value["address"]
     panel_path = value.get("panel_path", DEFAULT_PANEL_PATH)
     root_behavior = value.get("root_behavior", "panel")
@@ -77,6 +96,7 @@ def validate_config(value, *, code="INVALID_REQUEST", allow_staging=False):
     _require(isinstance(mode, str) and mode in ("ip", "dns") and isinstance(address, str)
              and 1 <= len(address) <= 253 and isinstance(value["acme_environment"], str)
              and value["acme_environment"] in (("production", "staging") if allow_staging else ("production",)), code)
+    address = cast(str, address)
     if mode == "ip":
         try:
             ip = ipaddress.ip_address(address)
@@ -90,11 +110,14 @@ def validate_config(value, *, code="INVALID_REQUEST", allow_staging=False):
                  and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
                  and re.fullmatch(r"[a-z][a-z0-9-]*", labels[-1]) is not None
                  and not address.endswith((".local", ".localhost", ".internal", ".test", ".invalid", ".example")), code)
-    return {"mode": mode, "address": address, "acme_environment": value["acme_environment"],
-            "panel_path": panel_path, "root_behavior": root_behavior}
+    return {"mode": cast(str, mode), "address": address,
+            "acme_environment": cast(str, value["acme_environment"]),
+            "panel_path": cast(str, panel_path), "root_behavior": cast(str, root_behavior)}
 
 
-def config_for_address(address, *, panel_path=DEFAULT_PANEL_PATH, root_behavior="untouched"):
+def config_for_address(
+    address: str, *, panel_path: str = DEFAULT_PANEL_PATH, root_behavior: str = "untouched",
+) -> PublicWebConfig:
     """Normalize only a user's address field, never an untrusted reply."""
     _require(isinstance(address, str), "INVALID_REQUEST")
     address = address.strip()
@@ -107,7 +130,7 @@ def config_for_address(address, *, panel_path=DEFAULT_PANEL_PATH, root_behavior=
                             "panel_path": panel_path, "root_behavior": root_behavior})
 
 
-def public_url(config):
+def public_url(config: object) -> str:
     # Saved diagnostic state can be shown and explicitly disabled. Accepting
     # its address here does not authorize a staging preview or apply request.
     config = validate_config(config, allow_staging=True)
@@ -115,18 +138,19 @@ def public_url(config):
     return "https://" + ("[" + address + "]" if ":" in address else address)
 
 
-def public_panel_url(config):
+def public_panel_url(config: object) -> str:
     config = validate_config(config, allow_staging=True)
     return public_url(config) + config["panel_path"]
 
 
-def _request(action, payload):
+def _request(action: str, payload: object) -> PublicWebRequest:
     fields = {"status": set(), "preview": {"config"},
         "apply": {"config", "expected_state_sha256", "source_manifest_sha256"},
         "disable": {"expected_state_sha256"}}
     _require(isinstance(action, str) and action in fields and isinstance(payload, dict)
              and set(payload) == fields[action], "INVALID_REQUEST")
-    clean = {}
+    payload = cast(dict[str, object], payload)
+    clean: PublicWebRequest = {}
     if "config" in payload:
         clean["config"] = validate_config(payload["config"])
     if "expected_state_sha256" in payload:
@@ -173,10 +197,10 @@ except Exception: public_failure('SOURCE_UNTRUSTED'); sys.exit(1)
 '''
 
 
-def _decode(action, raw, status, request):
+def _decode(action: str, raw: bytes, status: int, request: Mapping[str, object]) -> PublicWebReply:
     try:
-        def pairs(items):
-            value = {}
+        def pairs(items: Iterable[tuple[str, object]]) -> dict[str, object]:
+            value: dict[str, object] = {}
             for key, item in items:
                 _require(key not in value)
                 value[key] = item
@@ -219,7 +243,7 @@ def _decode(action, raw, status, request):
                      and type(value["changed"]) is bool and value["expected_state_sha256"] is None)
         else:
             raise PublicWebError("INVALID_REPLY")
-        return value
+        return cast(PublicWebReply, value)
     except (ValueError, UnicodeError, RecursionError, TypeError, KeyError):
         raise PublicWebError("INVALID_REPLY") from None
 
@@ -231,14 +255,17 @@ class PublicWebRPC:
     enrollment action gates are unchanged; HTTPS has its own fixed script and
     strict four-action public-only protocol.
     """
-    def __init__(self, options, *, progress=None, transport=None):
+    def __init__(
+        self, options: ConnectionOptions, *, progress: Callable[[str], None] | None = None,
+        transport: AgentRPC | None = None,
+    ) -> None:
         self._progress = progress or (lambda _text: None)
         self._transport = transport if transport is not None else AgentRPC(options, role="hub", progress=self._progress)
 
-    def cancel(self):
+    def cancel(self) -> None:
         self._transport.cancel()
 
-    def _call(self, action, payload):
+    def _call(self, action: str, payload: object) -> PublicWebReply:
         payload = _request(action, payload)
         transport = self._transport
         try:
@@ -257,23 +284,25 @@ class PublicWebRPC:
         except RPCError as error:
             raise PublicWebError(error.code) from None
 
-    def status(self):
+    def status(self) -> PublicWebReply:
         self._progress("Проверяем текущий публичный доступ по SSH…")
         return self._call("status", {})
 
-    def preview(self, config):
+    def preview(self, config: object) -> PublicWebReply:
         config = validate_config(config)
         self._progress("Проверяем адрес, порты и установленный серверный пакет…")
         return self._call("preview", {"config": config})
 
-    def apply(self, config, *, expected_state_sha256, source_manifest_sha256):
+    def apply(
+        self, config: object, *, expected_state_sha256: str | None, source_manifest_sha256: str,
+    ) -> PublicWebReply:
         payload = {"config": validate_config(config),
             "expected_state_sha256": _hash(expected_state_sha256, nullable=True, code="INVALID_REQUEST"),
             "source_manifest_sha256": _hash(source_manifest_sha256, code="INVALID_REQUEST")}
         self._progress("Настраиваем HTTPS и ждём подтверждения публичного сертификата. Это может занять несколько минут…")
         return self._call("apply", payload)
 
-    def disable(self, *, expected_state_sha256):
+    def disable(self, *, expected_state_sha256: str | None) -> PublicWebReply:
         payload = {"expected_state_sha256": _hash(expected_state_sha256, nullable=True, code="INVALID_REQUEST")}
         self._progress("Отключаем публичный адрес и проверяем локальный доступ…")
         return self._call("disable", payload)

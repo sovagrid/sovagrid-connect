@@ -44,7 +44,7 @@ def _user(value: str, field: str) -> str:
     return value
 
 
-def _port(value: int, field: str, *, allow_zero: bool = False) -> int:
+def _port(value: object, field: str, *, allow_zero: bool = False) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not (0 if allow_zero else 1) <= value <= 65535:
         raise ValueError(f"{field}: expected port {0 if allow_zero else 1}–65535")
     return value

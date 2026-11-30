@@ -22,11 +22,15 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Callable, Iterable, Iterator
+from typing import cast
 
 from .core import ConnectionOptions
 from .installer import InstallError, ServerInstaller, _snapshot_with_digest
 from .enrollment_protocol import (ACTIONS, FEATURE_ACTIONS, ERROR_MESSAGES, MAX_RPC, HelperError, ProtocolError,
     decode_reply, validate_platform, validate_request, validate_stage_descriptor)
+from .enrollment_types import HelperReply, PreflightReply, StageDescriptor
+from .windows_types import NativeLibrary
 
 LOCAL_ERRORS = {
     "INVALID_REPLY": "Не удалось подтвердить ответ установщика. Проверьте состояние перед повтором.",
@@ -41,7 +45,7 @@ LOCAL_ERRORS = {
 
 
 class RPCError(RuntimeError):
-    def __init__(self, code, *, stage=None):
+    def __init__(self, code: str, *, stage: Stage | None = None) -> None:
         self.code = code if code in ERROR_MESSAGES or code in LOCAL_ERRORS else "INVALID_REPLY"
         self.stage = stage
         super().__init__((ERROR_MESSAGES | LOCAL_ERRORS)[self.code])
@@ -57,7 +61,7 @@ class Stage:
     _owner: object = field(default=None, repr=False, compare=False)
     _cleanup_only: bool = field(default=False, repr=False, compare=False)
 
-    def descriptor(self):
+    def descriptor(self) -> StageDescriptor:
         return validate_stage_descriptor({key: getattr(self, key) for key in
             ("remote_dir", "sha256", "source_manifest_sha256", "helper_sha256", "stage_id")})
 
@@ -69,10 +73,11 @@ class _WindowsJob:
     The trusted OpenSSH executable is assigned immediately on creation; this
     is lifecycle cleanup, not a sandbox for adversarial local executables.
     """
-    def __init__(self):
+    def __init__(self) -> None:
         import ctypes
         from ctypes import wintypes
         class Basic(ctypes.Structure):
+            flags: int
             _fields_ = [("process_time", ctypes.c_longlong), ("job_time", ctypes.c_longlong),
                 ("flags", wintypes.DWORD), ("min_working", ctypes.c_size_t), ("max_working", ctypes.c_size_t),
                 ("active", wintypes.DWORD), ("affinity", ctypes.c_size_t),
@@ -81,9 +86,11 @@ class _WindowsJob:
             _fields_ = [(name, ctypes.c_ulonglong) for name in
                 ("reads", "writes", "other", "read_bytes", "write_bytes", "other_bytes")]
         class Extended(ctypes.Structure):
+            basic: Basic
             _fields_ = [("basic", Basic), ("io", Counters), ("process_memory", ctypes.c_size_t),
                 ("job_memory", ctypes.c_size_t), ("peak_process", ctypes.c_size_t), ("peak_job", ctypes.c_size_t)]
-        self._api = ctypes.WinDLL("kernel32", use_last_error=True)
+        library = cast(Callable[..., NativeLibrary], getattr(ctypes, "WinDLL"))
+        self._api = library("kernel32", use_last_error=True)
         self._api.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
         self._api.CreateJobObjectW.restype = wintypes.HANDLE
         self._api.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
@@ -94,22 +101,24 @@ class _WindowsJob:
         self._api.TerminateJobObject.restype = wintypes.BOOL
         self._api.CloseHandle.argtypes = [wintypes.HANDLE]
         self._api.CloseHandle.restype = wintypes.BOOL
-        self._handle = self._api.CreateJobObjectW(None, None)
+        self._handle: int | None = self._api.CreateJobObjectW(None, None)
         if not self._handle:
             raise OSError("Cannot create SSH lifecycle job")
-        limits = Extended(); limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        limits = Extended()
+        limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if not self._api.SetInformationJobObject(self._handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
-            self.close(); raise OSError("Cannot restrict SSH lifecycle job")
+            self.close()
+            raise OSError("Cannot restrict SSH lifecycle job")
 
-    def assign(self, process):
-        if not self._api.AssignProcessToJobObject(self._handle, int(process._handle)):
+    def assign(self, process: subprocess.Popen[bytes]) -> None:
+        if not self._api.AssignProcessToJobObject(self._handle, int(getattr(process, "_handle"))):
             raise OSError("Cannot assign SSH lifecycle job")
 
-    def terminate(self):
+    def terminate(self) -> None:
         if self._handle:
             self._api.TerminateJobObject(self._handle, 1)
 
-    def close(self):
+    def close(self) -> None:
         if self._handle:
             self._api.CloseHandle(self._handle)
             self._handle = None
@@ -424,7 +433,11 @@ except Exception: failure('SOURCE_UNTRUSTED'); sys.exit(1)
 
 
 class AgentRPC:
-    def __init__(self, options: ConnectionOptions, *, role, progress=None, popen=subprocess.Popen):
+    def __init__(
+        self, options: ConnectionOptions, *, role: str,
+        progress: Callable[[str], None] | None = None,
+        popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
+    ) -> None:
         if role not in ("hub", "target"):
             raise ValueError("role must be hub or target")
         self.options = options.validated()
@@ -434,41 +447,44 @@ class AgentRPC:
         self._lock = threading.Lock()
         self._operation_lock = threading.RLock()
         self._cancelled = threading.Event()
-        self._process = None
-        self._prefix = None
+        self._process: subprocess.Popen[bytes] | None = None
+        self._prefix: str | None = None
         self._owner = object()
-        self._stages = {}
+        self._stages: dict[str, Stage] = {}
         self._installer = ServerInstaller(self.options, popen=self._spawn)
         self._timeouts = {"preflight": 30, "stage": 180, "cleanup": 30,
             **{action: 30 for action in ACTIONS}, "target-prepare": 120, "target-transport": 60,
             "target-registered": 60, "target-activate": 60, "target-remove": 120, "hub-revoke": 120,
             "target-features-apply": 180}
 
-    def _spawn(self, argv, **kwargs):
+    def _spawn(self, argv: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
         job = None
         if os.name == "posix":
             kwargs["start_new_session"] = True
         elif os.name == "nt":
-            kwargs["creationflags"] = kwargs.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+            kwargs["creationflags"] = cast(int, kwargs.get("creationflags", 0)) | getattr(subprocess, "CREATE_NO_WINDOW") | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP")
             job = _WindowsJob()
         process = None
         try:
             process = self._popen(argv, **kwargs)
             if job is not None:
                 job.assign(process)
-                process._sovagrid_rpc_job = job
+                setattr(process, "_sovagrid_rpc_job", job)
             return process
         except Exception:
             if process is not None and process.poll() is None:
-                process.kill(); process.wait(timeout=5)
+                process.kill()
+                process.wait(timeout=5)
             if process is not None:
                 for stream in (process.stdin, process.stdout, process.stderr):
-                    if stream is not None: stream.close()
-            if job is not None: job.close()
+                    if stream is not None:
+                        stream.close()
+            if job is not None:
+                job.close()
             raise
 
     @contextmanager
-    def _operation(self):
+    def _operation(self) -> Iterator[None]:
         if not self._operation_lock.acquire(blocking=False):
             raise RPCError("BUSY")
         try:
@@ -477,29 +493,36 @@ class AgentRPC:
         finally:
             self._operation_lock.release()
 
-    def _check_cancelled(self):
+    def _check_cancelled(self) -> None:
         if self._cancelled.is_set():
             raise RPCError("CANCELLED")
 
-    def cancel(self):
+    def cancel(self) -> None:
         # The worker owns process-tree termination and pipe/thread reaping.
         # This method is safe to call directly from a GUI event handler.
         self._cancelled.set()
 
     @staticmethod
-    def _kill(process):
+    def _kill(process: subprocess.Popen[bytes]) -> None:
         if os.name == "posix":
-            try: os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError: pass
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         elif os.name == "nt":
             job = getattr(process, "_sovagrid_rpc_job", None)
-            if job is not None: job.terminate()
+            if job is not None:
+                job.terminate()
         if process.poll() is None:
             process.kill()
 
-    def _exchange(self, script, chunks, timeout, *, prefix=None):
+    def _exchange(
+        self, script: str, chunks: Iterable[bytes], timeout: float, *, prefix: str | None = None,
+    ) -> tuple[bytes, int]:
         self._check_cancelled()
-        command = (self._prefix if prefix is None else prefix) + "/usr/bin/python3 -I -c " + shlex.quote(script)
+        command_prefix = self._prefix if prefix is None else prefix
+        assert command_prefix is not None
+        command = command_prefix + "/usr/bin/python3 -I -c " + shlex.quote(script)
         with self._installer._session() as (config, helper):
             try:
                 # RPC measures the actual login EUID and owns its explicit sudo
@@ -510,70 +533,101 @@ class AgentRPC:
                 raise RPCError("SSH_FAILED") from None
             with self._lock:
                 self._process = process
-            output = bytearray(); overflow = threading.Event(); errors = []
-            def read():
+            assert process.stdout is not None and process.stdin is not None
+            stdout, stdin = process.stdout, process.stdin
+            output = bytearray()
+            overflow = threading.Event()
+            errors = []
+            def read() -> None:
                 try:
                     while True:
-                        part = process.stdout.read(min(4096, MAX_RPC - len(output) + 1))
-                        if not part: return
+                        part = stdout.read(min(4096, MAX_RPC - len(output) + 1))
+                        if not part:
+                            return
                         output.extend(part)
-                        if len(output) > MAX_RPC: overflow.set(); return
-                except (OSError, ValueError): errors.append("read")
-            def write():
+                        if len(output) > MAX_RPC:
+                            overflow.set()
+                            return
+                except (OSError, ValueError):
+                    errors.append("read")
+            def write() -> None:
                 try:
                     for part in chunks:
                         self._check_cancelled()
                         view = memoryview(part)
                         while view:
-                            count = process.stdin.write(view)
-                            if not count: raise OSError
+                            count = stdin.write(view)
+                            if not count:
+                                raise OSError
                             view = view[count:]
-                    process.stdin.flush()
-                except (OSError, ValueError, RPCError): errors.append("write")
+                    stdin.flush()
+                except (OSError, ValueError, RPCError):
+                    errors.append("write")
                 finally:
-                    try: process.stdin.close()
-                    except (OSError, ValueError): pass
+                    try:
+                        stdin.close()
+                    except (OSError, ValueError):
+                        pass
             reader = threading.Thread(target=read, daemon=True, name="sovagrid-rpc-reader")
             writer = threading.Thread(target=write, daemon=True, name="sovagrid-rpc-writer")
-            reader.start(); writer.start()
-            deadline = time.monotonic() + timeout; failure = None
+            reader.start()
+            writer.start()
+            deadline = time.monotonic() + timeout
+            failure = None
             try:
                 while process.poll() is None or reader.is_alive() or writer.is_alive():
-                    if self._cancelled.is_set(): failure = "CANCELLED"; break
-                    if overflow.is_set(): failure = "INVALID_REPLY"; break
-                    if time.monotonic() >= deadline: failure = "TIMEOUT"; break
+                    if self._cancelled.is_set():
+                        failure = "CANCELLED"
+                        break
+                    if overflow.is_set():
+                        failure = "INVALID_REPLY"
+                        break
+                    if time.monotonic() >= deadline:
+                        failure = "TIMEOUT"
+                        break
                     self._cancelled.wait(0.02)
                 if failure:
                     self._kill(process)
                 process.wait(timeout=5)
-                reader.join(5); writer.join(5)
+                reader.join(5)
+                writer.join(5)
                 if reader.is_alive() or writer.is_alive():
                     raise RPCError("CLEANUP_REQUIRED")
-                if failure: raise RPCError(failure)
+                if failure:
+                    raise RPCError(failure)
                 self._check_cancelled()
                 if overflow.is_set() or errors and process.returncode == 0:
                     raise RPCError("INVALID_REPLY")
+                assert process.returncode is not None
                 return bytes(output), process.returncode
             except (OSError, subprocess.TimeoutExpired):
                 raise RPCError("SSH_FAILED") from None
             finally:
                 if process.poll() is None:
                     self._kill(process)
-                    try: process.wait(timeout=5)
-                    except subprocess.TimeoutExpired: pass
-                for stream in (process.stdout, process.stdin):
-                    try: stream.close()
-                    except (OSError, ValueError): pass
-                reader.join(5); writer.join(5)
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                for stream in (stdout, stdin):
+                    try:
+                        stream.close()
+                    except (OSError, ValueError):
+                        pass
+                reader.join(5)
+                writer.join(5)
                 with self._lock:
-                    if self._process is process: self._process = None
+                    if self._process is process:
+                        self._process = None
                 with self._installer._lock:
-                    if self._installer._process is process: self._installer._process = None
+                    if self._installer._process is process:
+                        self._installer._process = None
                 job = getattr(process, "_sovagrid_rpc_job", None)
-                if job is not None: job.close()
+                if job is not None:
+                    job.close()
 
     @staticmethod
-    def _json(value):
+    def _json(value: object) -> bytes:
         try:
             raw = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         except (ValueError, TypeError, UnicodeError, RecursionError):
@@ -583,15 +637,17 @@ class AgentRPC:
         return raw
 
     @staticmethod
-    def _public(raw, code):
+    def _public(raw: bytes, code: int) -> dict[str, object]:
         try:
-            def pairs(items):
-                result = {}
+            def pairs(items: Iterable[tuple[str, object]]) -> dict[str, object]:
+                result: dict[str, object] = {}
                 for key, value in items:
-                    if key in result: raise ProtocolError()
+                    if key in result:
+                        raise ProtocolError()
                     result[key] = value
                 return result
-            if not raw or len(raw) > MAX_RPC: raise ProtocolError()
+            if not raw or len(raw) > MAX_RPC:
+                raise ProtocolError()
             value = json.loads(raw, object_pairs_hook=pairs)
             if not isinstance(value, dict) or type(value.get("protocol")) is not int or value["protocol"] != 1 or type(value.get("ok")) is not bool:
                 raise ProtocolError()
@@ -599,59 +655,69 @@ class AgentRPC:
                 if set(value) != {"protocol", "ok", "error"} or not isinstance(value["error"], str) or value["error"] not in ERROR_MESSAGES | LOCAL_ERRORS:
                     raise ProtocolError()
                 raise RPCError(value["error"])
-            if code != 0: raise RPCError("SSH_FAILED")
-            return value
+            if code != 0:
+                raise RPCError("SSH_FAILED")
+            return cast(dict[str, object], value)
         except (ValueError, UnicodeError, RecursionError):
             raise RPCError("INVALID_REPLY") from None
 
-    def preflight(self):
+    def preflight(self) -> PreflightReply:
         with self._operation():
             self._progress("Проверка Linux, Python, systemd и прав установки по SSH…")
-            def probe(prefix):
+            def probe(prefix: str) -> PreflightReply:
                 raw, code = self._exchange(_PREFLIGHT, (), self._timeouts["preflight"], prefix=prefix)
                 value = self._public(raw, code)
-                if type(value.get("euid")) is not int or not 0 <= value["euid"] <= 2**31 - 1:
+                euid = value.get("euid")
+                if type(euid) is not int or not 0 <= euid <= 2**31 - 1:
                     raise RPCError("INVALID_REPLY")
                 try:
                     validate_platform({key: item for key, item in value.items() if key not in {"protocol", "ok", "euid"}})
                 except ProtocolError:
                     raise RPCError("INVALID_REPLY") from None
-                return value
+                return cast(PreflightReply, value)
             value = probe("")
             prefix = ""
             if value["euid"] != 0:
-                try: value = probe("sudo -n -- ")
+                try:
+                    value = probe("sudo -n -- ")
                 except RPCError as error:
-                    if error.code in ("SSH_FAILED", "INVALID_REPLY"): raise RPCError("ROOT_REQUIRED") from None
+                    if error.code in ("SSH_FAILED", "INVALID_REPLY"):
+                        raise RPCError("ROOT_REQUIRED") from None
                     raise
                 prefix = "sudo -n -- "
-            if value["euid"] != 0: raise RPCError("ROOT_REQUIRED")
+            if value["euid"] != 0:
+                raise RPCError("ROOT_REQUIRED")
             self._check_cancelled()
             self._prefix = prefix
             return value
 
-    def _ready(self):
+    def _ready(self) -> None:
         if self._prefix is None:
             self.preflight()
 
-    def _owned(self, stage):
+    def _owned(self, stage: object) -> Stage:
         if not isinstance(stage, Stage) or stage._owner is not self._owner or self._stages.get(stage.stage_id) is not stage:
             raise RPCError("OWNERSHIP_CONFLICT")
-        try: stage.descriptor()
-        except ProtocolError: raise RPCError("OWNERSHIP_CONFLICT") from None
+        try:
+            stage.descriptor()
+        except ProtocolError:
+            raise RPCError("OWNERSHIP_CONFLICT") from None
         return stage
 
-    def call(self, action, payload, stage=None):
+    def call(self, action: str, payload: object, stage: Stage | None = None) -> HelperReply:
         with self._operation():
             if not isinstance(action, str) or action not in ACTIONS or not action.startswith(self.role + "-") or stage is not None and self.role != "target":
                 raise RPCError("INVALID_REQUEST")
             if action in FEATURE_ACTIONS and stage is None:
                 raise RPCError("INVALID_REQUEST")
-            try: clean = validate_request(action, payload)
-            except (ProtocolError, TypeError): raise RPCError("INVALID_REQUEST") from None
+            try:
+                clean = validate_request(action, payload)
+            except (ProtocolError, TypeError):
+                raise RPCError("INVALID_REQUEST") from None
             if stage is not None:
                 self._owned(stage)
-                if stage._cleanup_only: raise RPCError("STAGE_INCOMPLETE")
+                if stage._cleanup_only:
+                    raise RPCError("STAGE_INCOMPLETE")
             self._ready()
             envelope = {"role": self.role, "action": action, "stage": stage.descriptor() if stage else None, "payload": clean}
             raw, code = self._exchange(_CALL_SCRIPT, (self._json(envelope),), self._timeouts[action])
@@ -660,13 +726,19 @@ class AgentRPC:
                 result = decode_reply(action, raw, request=clean)
                 self._check_cancelled()
                 return result
-            except HelperError as error: raise RPCError(error.code) from None
-            except ProtocolError: raise RPCError("INVALID_REPLY") from None
+            except HelperError as error:
+                raise RPCError(error.code) from None
+            except ProtocolError:
+                raise RPCError("INVALID_REPLY") from None
 
-    def stage_target(self, bundle, sha256, *, checkpoint=None):
+    def stage_target(
+        self, bundle: Path | str, sha256: str,
+        *, checkpoint: Callable[[StageDescriptor], None] | None = None,
+    ) -> Stage:
         """Checkpoint receives a public descriptor before any remote creation."""
         with self._operation():
-            if self.role != "target": raise RPCError("INVALID_REQUEST")
+            if self.role != "target":
+                raise RPCError("INVALID_REQUEST")
             if not isinstance(sha256, str) or re.fullmatch(r"[0-9a-f]{64}", sha256) is None:
                 raise RPCError("INVALID_REQUEST")
             with tempfile.TemporaryDirectory(prefix="sovagrid-agent-rpc-") as temporary:
@@ -674,9 +746,13 @@ class AgentRPC:
                 try:
                     summary, actual = _snapshot_with_digest(Path(bundle), snapshot, sha256)
                     with tarfile.open(snapshot, "r:gz") as archive:
-                        manifest = archive.extractfile("sovagrid-bundle.json").read(524289)
+                        manifest_stream = archive.extractfile("sovagrid-bundle.json")
+                        if manifest_stream is None:
+                            raise RPCError("SOURCE_UNTRUSTED")
+                        manifest = manifest_stream.read(524289)
                         helper = archive.extractfile("sovagrid-blueprint/deploy/remote_agent.py")
-                        if helper is None: raise RPCError("SOURCE_UNTRUSTED")
+                        if helper is None:
+                            raise RPCError("SOURCE_UNTRUSTED")
                         code = helper.read(1048577)
                     if len(manifest) > 524288 or len(code) > 1048576 or b"SOVAGRID_REMOTE_AGENT_HELPER_V1" not in code:
                         raise RPCError("SOURCE_UNTRUSTED")
@@ -686,13 +762,14 @@ class AgentRPC:
                 stage = Stage("/var/tmp/sovagrid-agent-enroll." + identifier, actual,
                     hashlib.sha256(manifest).hexdigest(), hashlib.sha256(code).hexdigest(), identifier, self._owner)
                 self._stages[identifier] = stage
-                if checkpoint is not None: checkpoint(stage.descriptor())
+                if checkpoint is not None:
+                    checkpoint(stage.descriptor())
                 self._ready()
                 header = self._json({"protocol": 1, "stage": stage.descriptor(), "archive_size": summary.size}) + b"\n"
-                def chunks():
+                def chunks() -> Iterator[bytes]:
                     yield header
                     with snapshot.open("rb") as stream:
-                        for part in iter(lambda: stream.read(131072), b""): yield part
+                        yield from iter(lambda: stream.read(131072), b"")
                 try:
                     raw, status = self._exchange(_STAGE_SCRIPT, chunks(), self._timeouts["stage"])
                     value = self._public(raw, status)
@@ -706,13 +783,17 @@ class AgentRPC:
                     error.stage = stage
                     raise
 
-    def recover_stage(self, descriptor, *, for_cleanup=False):
+    def recover_stage(self, descriptor: object, *, for_cleanup: bool = False) -> Stage:
         with self._operation():
-            if self.role != "target": raise RPCError("INVALID_REQUEST")
-            try: clean = validate_stage_descriptor(descriptor)
-            except ProtocolError: raise RPCError("OWNERSHIP_CONFLICT") from None
+            if self.role != "target":
+                raise RPCError("INVALID_REQUEST")
+            try:
+                clean = validate_stage_descriptor(descriptor)
+            except ProtocolError:
+                raise RPCError("OWNERSHIP_CONFLICT") from None
             self._ready()
-            if type(for_cleanup) is not bool: raise RPCError("INVALID_REQUEST")
+            if type(for_cleanup) is not bool:
+                raise RPCError("INVALID_REQUEST")
             raw, status = self._exchange(_STAGE_CONTROL, (self._json({"action": "recover_cleanup" if for_cleanup else "recover", "stage": clean}),), self._timeouts["cleanup"])
             result = self._public(raw, status)
             if set(result) != {"protocol", "ok", "stage"} or result["stage"] != clean:
@@ -722,10 +803,11 @@ class AgentRPC:
             self._stages[stage.stage_id] = stage
             return stage
 
-    def cleanup_stage(self, stage):
+    def cleanup_stage(self, stage: Stage) -> None:
         with self._operation():
             self._owned(stage)
-            if self.role != "target": raise RPCError("INVALID_REQUEST")
+            if self.role != "target":
+                raise RPCError("INVALID_REQUEST")
             self._ready()
             raw, status = self._exchange(_STAGE_CONTROL, (self._json({"action": "cleanup", "stage": stage.descriptor()}),), self._timeouts["cleanup"])
             result = self._public(raw, status)

@@ -77,7 +77,7 @@ print(json.dumps({'protocol': 1, 'manifest_sha256': expected,
 '''
 
 
-def _json(raw: bytes) -> dict:
+def _json(raw: bytes) -> dict[str, object]:
     if not isinstance(raw, bytes) or len(raw) > 4096:
         raise InstallError("Ответ локального Docker-сборщика слишком велик")
     try:
@@ -104,7 +104,7 @@ class LocalContainerInventoryState:
 
 class LocalContainerInventoryController(ApprovedManifestMixin):
     def __init__(self, options: ConnectionOptions, *, approved_manifest_sha256: str | tuple[str, ...] | None,
-                 popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  progress: Callable[[str], None] | None = None,
                  transport: PromotionController | None = None) -> None:
         self.transport = transport or PromotionController(

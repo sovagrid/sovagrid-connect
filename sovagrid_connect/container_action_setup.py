@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 from dataclasses import dataclass, replace
 import json
 import re
@@ -47,7 +48,7 @@ ERRORS = {
 }
 
 
-def _object(raw: bytes) -> dict:
+def _object(raw: bytes) -> dict[str, object]:
     if len(raw) > 32768:
         raise InstallError("Сервер прислал слишком большой ответ о контейнерах")
     try:
@@ -159,7 +160,7 @@ class ContainerActionState:
 
 class ContainerActionSetupController(ApprovedManifestMixin):
     def __init__(self, options: ConnectionOptions, *, approved_manifest_sha256: str | tuple[str, ...] | None,
-                 popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  progress: Callable[[str], None] | None = None,
                  transport: PromotionController | None = None) -> None:
         self.transport = transport or PromotionController(
@@ -169,7 +170,7 @@ class ContainerActionSetupController(ApprovedManifestMixin):
         self.progress = progress or (lambda _message: None)
 
     def _command(self, profile: str, action: str, *, policy: bytes | None = None,
-                 expected: str = "-", token: str = "-") -> dict:
+                 expected: str = "-", token: str = "-") -> dict[str, object]:
         manifest = self.approved_manifest_sha256
         if manifest is None:
             raise InstallError("Мастер ждёт общий проверенный серверный выпуск с Docker-брокером")
@@ -185,11 +186,12 @@ class ContainerActionSetupController(ApprovedManifestMixin):
         code, raw = self.transport._execute(command, data=policy, timeout=180, limit=32768)
         value = _object(raw)
         if code != 0 or value.get("ok") is not True:
-            reason = value.get("error") if isinstance(value.get("error"), str) else "UNCONFIRMED"
+            error_code = value.get("error")
+            reason = error_code if isinstance(error_code, str) else "UNCONFIRMED"
             raise InstallError(ERRORS.get(reason, ERRORS["UNCONFIRMED"]))
         return value
 
-    def _state(self, profile: str, value: dict, *, planned: bool = False,
+    def _state(self, profile: str, value: dict[str, object], *, planned: bool = False,
                catalog_required: bool = True) -> ContainerActionState:
         keys = {"ok", "profile", "state_revision", "armed", "policy", "policy_raw",
                 "transaction_pending"}
@@ -210,7 +212,7 @@ class ContainerActionSetupController(ApprovedManifestMixin):
                 raise InstallError("Сервер прислал неверные разрешения контейнеров")
             try:
                 raw = base64.b64decode(value["policy_raw"], validate=True)
-            except (ValueError, base64.binascii.Error) as exc:
+            except (ValueError, binascii.Error) as exc:
                 raise InstallError("Сервер прислал неверные разрешения контейнеров") from exc
             parsed = _policy(raw)
             if (not isinstance(value["policy"], list) or
@@ -251,7 +253,7 @@ class ContainerActionSetupController(ApprovedManifestMixin):
                    for ident, name, image_id, _actions in proposed):
                 raise InstallError("Контейнеры в плане отличаются от проверенных")
             plan = (candidate["config_path"], proposed, candidate["write_policy"], True)
-        return ContainerActionState(self.options, self.approved_manifest_sha256, profile,
+        return ContainerActionState(self.options, self._required_manifest(), profile,
                                     value["state_revision"], value["armed"], parsed, raw,
                                     value["transaction_pending"], catalog, excluded,
                                     catalog_status, plan)
@@ -312,7 +314,7 @@ class ContainerActionSetupController(ApprovedManifestMixin):
                 if (restored.armed or restored.transaction_pending or
                         restored.policy_raw != reviewed.policy_raw):
                     raise InstallError(ERRORS["ROLLBACK_INCOMPLETE"])
-            except Exception as rollback_exc:
+            except Exception:
                 try:
                     restored = self.status(reviewed.profile)
                     if (restored.armed or restored.transaction_pending or
