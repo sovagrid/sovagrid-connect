@@ -21,12 +21,12 @@ from .installer import InstallError, MAX_ARCHIVE_BYTES, verify_bundle
 from .theme import preference_file
 
 
-PUBLISHED_SERVER_VERSION = "1.0.0"
+PUBLISHED_SERVER_VERSION = "1.4.1"
 PUBLISHED_SERVER_SOURCE_URL = (
     "https://github.com/sovagrid/sovagrid-blueprint/releases/download/"
     f"server-v{PUBLISHED_SERVER_VERSION}/SovaGrid-server-source.tar.gz"
 )
-PUBLISHED_SERVER_SOURCE_SHA256 = "3bf84864d79bfcc64cbbc56d37815d5fc172d27d6bca9e5db780606a9aea9a7a"
+PUBLISHED_SERVER_SOURCE_SHA256 = "5c5e1e604daffae10973fe119fee95884765017c196048bda50f7800cc379e74"
 _ASSET_HOST = "release-assets.githubusercontent.com"
 _ASSET_PREFIX = "/github-production-release-asset/"
 _CHUNK_BYTES = 256 * 1024

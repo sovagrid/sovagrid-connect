@@ -51,12 +51,12 @@ from .auto_update import (AutoUpdatePolicyStore, AutoUpdateError,
                           run_pinned_update, target_id)
 
 
-# Published server-v1.0.0 source bundle. Connect verifies these exact bytes
+# Published server-v1.4.1 source bundle. Connect verifies these exact bytes
 # and the installed source before each root operation.
 _APPROVED_SERVER_SOURCE_SHA256 = PUBLISHED_SERVER_SOURCE_SHA256
-_APPROVED_PROMOTION_BUNDLE_SHA256: str | None = "3bf84864d79bfcc64cbbc56d37815d5fc172d27d6bca9e5db780606a9aea9a7a"
-_APPROVED_HUB_ONLY_UPDATE_BUNDLE_SHA256: str | None = "3bf84864d79bfcc64cbbc56d37815d5fc172d27d6bca9e5db780606a9aea9a7a"
-_APPROVED_LOCAL_OPERATIONS_MANIFEST_SHA256: str | None = "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd"
+_APPROVED_PROMOTION_BUNDLE_SHA256: str | None = "5c5e1e604daffae10973fe119fee95884765017c196048bda50f7800cc379e74"
+_APPROVED_HUB_ONLY_UPDATE_BUNDLE_SHA256: str | None = "5c5e1e604daffae10973fe119fee95884765017c196048bda50f7800cc379e74"
+_APPROVED_LOCAL_OPERATIONS_MANIFEST_SHA256: str | None = "29457a8efb1a9ea58adc56acfc33883fced95308c599559bb203ac64e3169372"
 _APPROVED_LOCAL_CONTAINER_INVENTORY_MANIFEST_SHA256: str | None = "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd"
 # Extend this allowlist only after each signed-feed server bundle passes VM review.
 _APPROVED_RELEASE_FEED_MANIFEST_SHA256S: tuple[str, ...] = (
@@ -64,6 +64,7 @@ _APPROVED_RELEASE_FEED_MANIFEST_SHA256S: tuple[str, ...] = (
     "c57e46f652fcf8d3cf2ddd9e10957dedfe56e7709ccffabdd5081bb60a12e286",
     "ec6f567b0292916dd3f104f1441451708a955b79d02ef91f82237a8cf8603f1f",
     "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd",
+    "29457a8efb1a9ea58adc56acfc33883fced95308c599559bb203ac64e3169372",
 )
 _APPROVED_SERVICE_SETUP_MANIFEST_SHA256: str | None = "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd"
 _APPROVED_CONTAINER_ACTION_MANIFEST_SHA256: str | None = "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd"
@@ -77,6 +78,7 @@ _APPROVED_ADVANCED_MANIFEST_SHA256S: tuple[str, ...] = (
     "c57e46f652fcf8d3cf2ddd9e10957dedfe56e7709ccffabdd5081bb60a12e286",
     "ec6f567b0292916dd3f104f1441451708a955b79d02ef91f82237a8cf8603f1f",
     "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd",
+    "29457a8efb1a9ea58adc56acfc33883fced95308c599559bb203ac64e3169372",
 )
 
 
