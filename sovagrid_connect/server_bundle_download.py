@@ -26,7 +26,7 @@ PUBLISHED_SERVER_SOURCE_URL = (
     "https://github.com/sovagrid/sovagrid-blueprint/releases/download/"
     f"server-v{PUBLISHED_SERVER_VERSION}/SovaGrid-server-source.tar.gz"
 )
-PUBLISHED_SERVER_SOURCE_SHA256 = "5c5e1e604daffae10973fe119fee95884765017c196048bda50f7800cc379e74"
+PUBLISHED_SERVER_SOURCE_SHA256 = "56e259883134f70ce7813cc8cb732e77ed7cd81deac6b7dcda5d113cd05c6a0c"
 _ASSET_HOST = "release-assets.githubusercontent.com"
 _ASSET_PREFIX = "/github-production-release-asset/"
 _CHUNK_BYTES = 256 * 1024

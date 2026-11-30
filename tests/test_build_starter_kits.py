@@ -42,7 +42,7 @@ class StarterPinTests(unittest.TestCase):
         self.assertEqual(pins["_APPROVED_HUB_ONLY_UPDATE_BUNDLE_SHA256"],
                          PUBLISHED_SERVER_SOURCE_SHA256)
         self.assertEqual(pins["_APPROVED_LOCAL_OPERATIONS_MANIFEST_SHA256"],
-                         "29457a8efb1a9ea58adc56acfc33883fced95308c599559bb203ac64e3169372")
+                         "8576ddc2ac072e2b90c44bd57b86a2a9917e4d6b88470826e96e3304b2ad3618")
 
     def test_starter_and_older_manifests_remain_in_runtime_allowlists(self) -> None:
         source = Path(__file__).resolve().parents[1] / "sovagrid_connect/gui.py"
