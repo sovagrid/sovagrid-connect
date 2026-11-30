@@ -78,11 +78,11 @@ class LoopbackGrantBroker:
         self._thread.start()
         self._timer.start()
 
-    def _handler(self):
+    def _handler(self) -> type[BaseHTTPRequestHandler]:
         broker = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, _format, *_args):
+            def log_message(self, _format: str, *_args: object) -> None:
                 pass
 
             def _send(self, status: int, body: bytes = b"") -> None:
