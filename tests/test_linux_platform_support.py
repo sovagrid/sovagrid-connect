@@ -94,7 +94,8 @@ class LinuxPlatformTests(unittest.TestCase):
             namespace['ROOT'] = root
             for metadata in (None, 'ID=fedora\nVERSION_ID=44\n', 'ID=arch\n', 'ID=unknown\n'):
                 if metadata is not None: (root / 'etc/os-release').write_text(metadata)
-                with mock.patch('sys.platform', 'linux'), mock.patch('os.geteuid', return_value=0), \
+                with mock.patch('sys.platform', 'linux'), mock.patch('sys.version_info', (3, 11)), \
+                        mock.patch('os.geteuid', return_value=0), \
                         mock.patch('subprocess.run', side_effect=capability_command):
                     output = io.StringIO()
                     with mock.patch('sys.argv', ['probe', directory]), redirect_stdout(output), self.assertRaises(SystemExit):
@@ -116,16 +117,31 @@ class LinuxPlatformTests(unittest.TestCase):
             systemctl = root / 'systemctl'
             systemctl.write_text('#!/bin/sh\nif [ "$1" = show ]; then printf "%s\\n" "$FIXTURE_SYSTEMD"; else printf "%s\\n" "$FIXTURE_STATE"; fi\n')
             systemctl.chmod(0o700)
+            # Run the real gate expression with a simulated target Python. The
+            # desktop interpreter may legitimately be the supported Python 3.9.
+            target_python = root / 'target-python'
+            code = ("import sys; arguments=sys.argv[1:]; index=arguments.index('-c'); "
+                    "source=arguments[index+1]; sys.argv=['-c', *arguments[index+2:]]; "
+                    "sys.version_info=tuple(map(int, __import__('os').environ['FIXTURE_PYTHON'].split('.'))); "
+                    "exec(source)")
+            target_python.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable)
+                                     + ' -B -I -c ' + shlex.quote(code) + ' "$@"\n')
+            target_python.chmod(0o700)
             for script in (_CHECKS.split('for path in /opt')[0], _EXISTING_CHECKS.split('source_root=')[0]):
                 self.assertNotIn('os-release', script)
                 command = ('id() { printf "0\\n"; }; uname() { printf "Linux\\n"; };\n' + script
                            .replace('/proc/self', str(root / 'proc/self')).replace('/run/systemd/system', str(root / 'run/systemd/system'))
-                           .replace('/usr/bin/python3', shlex.quote(sys.executable)).replace('/usr/bin/systemctl', shlex.quote(str(systemctl))))
+                           .replace('/usr/bin/python3', shlex.quote(str(target_python))).replace('/usr/bin/systemctl', shlex.quote(str(systemctl))))
                 for version, state, accepted in (('257.7-1', 'running', True), ('247', 'degraded', True),
                                                   ('246', 'running', False), ('257', 'offline', False)):
-                    environment = dict(os.environ, ID='unsupported', VERSION_ID='bad', FIXTURE_SYSTEMD=version, FIXTURE_STATE=state)
+                    environment = dict(os.environ, ID='unsupported', VERSION_ID='bad', FIXTURE_SYSTEMD=version, FIXTURE_STATE=state, FIXTURE_PYTHON='3.11')
                     result = subprocess.run(['bash', '-c', command], env=environment, text=True, capture_output=True, timeout=5)
                     self.assertEqual(result.returncode == 0, accepted, (version, state, result.stdout, result.stderr))
+                environment.update(FIXTURE_SYSTEMD='257', FIXTURE_STATE='running', FIXTURE_PYTHON='3.9')
+                result = subprocess.run(['bash', '-c', command], env=environment,
+                                        text=True, capture_output=True, timeout=5)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('SG_INSTALL_REFUSE:UBUNTU', result.stdout)
 
     def test_nftables_metadata_is_optional_and_package_manager_is_not_admission(self):
         namespace = {}

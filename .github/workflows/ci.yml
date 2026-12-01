@@ -11,9 +11,18 @@ on:
         type: boolean
         default: false
       build_bundles:
-        description: Build the three desktop distribution archives
+        description: Build desktop distribution archives
         type: boolean
         default: false
+      bundle_platform:
+        description: Build all desktop platforms or one release artifact
+        type: choice
+        options:
+          - all
+          - windows
+          - macos
+          - linux
+        default: all
 
 permissions:
   contents: read
@@ -25,6 +34,7 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    if: github.event_name != 'workflow_dispatch' || !inputs.build_bundles || inputs.bundle_platform == 'all' || inputs.bundle_platform == ''
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -70,13 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            python: .venv/bin/python
-          - os: windows-latest
-            python: python
-          - os: macos-latest
-            python: python
+        include: ${{ fromJSON(inputs.bundle_platform == 'windows' && '[{"os":"windows-latest","python":"python"}]' || inputs.bundle_platform == 'macos' && '[{"os":"macos-latest","python":"python"}]' || inputs.bundle_platform == 'linux' && '[{"os":"ubuntu-24.04","python":".venv/bin/python"}]' || '[{"os":"ubuntu-24.04","python":".venv/bin/python"},{"os":"windows-latest","python":"python"},{"os":"macos-latest","python":"python"}]') }}
     steps:
       - uses: actions/checkout@v7
         with:

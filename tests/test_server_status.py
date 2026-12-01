@@ -32,10 +32,10 @@ class ServerStatusTests(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
-    def classify(self) -> str:
+    def classify(self, *, python: tuple[int, int] = (3, 11)) -> str:
         result = subprocess.run(
             [sys.executable, "-B", "-", str(self.root)], input=(
-                "import sys, subprocess\nfrom types import SimpleNamespace\nsys.platform='linux'\n"
+                f"import sys, subprocess\nfrom types import SimpleNamespace\nsys.platform='linux'\nsys.version_info={python!r}\n"
                 "subprocess.run=lambda argv,**kw: SimpleNamespace(returncode=0,stdout=b'running\\n' if 'is-system-running' in argv else b'257\\n')\n"
                 + STATUS_SCRIPT),
             text=True, capture_output=True, timeout=5, check=False,
@@ -44,6 +44,10 @@ class ServerStatusTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(len(result.stdout.splitlines()), 1)
         return result.stdout.strip()
+
+    def test_client_python_does_not_replace_server_requirement(self) -> None:
+        self.assertEqual(self.classify(python=(3, 9)), "SG_STATUS_V1:unsupported")
+        self.assertEqual(self.classify(python=(3, 10)), "SG_STATUS_V1:missing")
 
     def test_only_empty_ubuntu_is_installable(self) -> None:
         self.assertEqual(self.classify(), "SG_STATUS_V1:missing")
