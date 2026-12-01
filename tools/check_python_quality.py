@@ -89,7 +89,8 @@ def check(directory: Path, *, mypy: str | None, ruff: str | None) -> int:
     ruff_command = [ruff] if ruff is not None else [sys.executable, "-m", "ruff"]
     sources = ["sovagrid_connect", "bundle", "tools"]
     remote_sources = [str(path) for path in payloads]
-    for command in (mypy_command + ["--config-file", "pyproject.toml", *sources, *remote_sources],
+    for command in (mypy_command + ["--config-file", "pyproject.toml", *sources],
+                    mypy_command + ["--config-file", "pyproject.toml", "--python-version", "3.10", "--platform", "linux", *remote_sources],
                     ruff_command + ["check", "--config", "pyproject.toml", *sources],
                     ruff_command + ["check", "--config", "pyproject.toml", "--select", "E9,F", *remote_sources]):
         result = subprocess.run(command, cwd=ROOT, check=False)

@@ -323,6 +323,7 @@ def installed_target(caller_manifest: str | None=None) -> bytes:
 '''
 
 _PREFLIGHT = r'''
+from typing import IO, cast
 import json,os,platform,re,subprocess,sys
 SOVAGRID_MIN_PYTHON = '3.10'
 SOVAGRID_MIN_SYSTEMD = '247'
@@ -344,10 +345,11 @@ try:
     release=values.get('VERSION_ID','rolling' if distribution=='arch' else 'unknown')
     if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}',release) is None: release='unknown'
     child=subprocess.Popen(['/usr/bin/systemctl','show','--property=Version','--value'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-    try: data=child.stdout.read(256)
+    output=cast('IO[bytes]',child.stdout)
+    try: data=output.read(256)
     finally:
         if child.poll() is None: child.kill()
-        exit_status=child.wait(timeout=5); child.stdout.close()
+        exit_status=child.wait(timeout=5); output.close()
     match=re.match(rb'([0-9]+)',data)
     if exit_status != 0 or match is None or int(match.group(1))<int(SOVAGRID_MIN_SYSTEMD): raise ValueError('systemd')
     version=match.group(1).decode('ascii')
