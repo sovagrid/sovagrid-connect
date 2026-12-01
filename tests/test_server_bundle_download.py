@@ -52,7 +52,7 @@ class ServerBundleDownloadTests(unittest.TestCase):
                          "https://github.com/sovagrid/sovagrid-blueprint/releases/download/"
                          "server-v1.5.0/SovaGrid-server-source.tar.gz")
         self.assertEqual(PUBLISHED_SERVER_SOURCE_SHA256,
-                         "3f12f4c36cfd89a289078e83f8c5dbc4d816ee1743bdc6e8650edb4fadac40a0")
+                         "b2638430353070330dc2bf4bd13f27dc9cf0026c6295bd9ef3e46ea0344865c3")
 
     def test_verified_update_cache_survives_dialog_and_rechecks_existing_bytes(self) -> None:
         payload = b"published update fixture"
