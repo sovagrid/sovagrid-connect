@@ -534,4 +534,3 @@ class EnrollmentJournal(CheckpointStore[EnrollmentRecord]):
                     _require(registration_fields[key] == previous_registration[key])
             self._write(current)
         return copy.deepcopy(current)
-
