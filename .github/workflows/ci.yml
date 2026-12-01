@@ -15,11 +15,12 @@ on:
         type: boolean
         default: false
       bundle_platform:
-        description: Build all desktop platforms or one release artifact
+        description: Build all platforms, one platform, or Windows and Linux
         type: choice
         options:
           - all
           - windows
+          - windows-linux
           - macos
           - linux
         default: all
@@ -80,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.bundle_platform == 'windows' && '[{"os":"windows-latest","python":"python"}]' || inputs.bundle_platform == 'macos' && '[{"os":"macos-latest","python":"python"}]' || inputs.bundle_platform == 'linux' && '[{"os":"ubuntu-24.04","python":".venv/bin/python"}]' || '[{"os":"ubuntu-24.04","python":".venv/bin/python"},{"os":"windows-latest","python":"python"},{"os":"macos-latest","python":"python"}]') }}
+        include: ${{ fromJSON(inputs.bundle_platform == 'windows-linux' && '[{"os":"windows-latest","python":"python"},{"os":"ubuntu-24.04","python":".venv/bin/python"}]' || inputs.bundle_platform == 'windows' && '[{"os":"windows-latest","python":"python"}]' || inputs.bundle_platform == 'macos' && '[{"os":"macos-latest","python":"python"}]' || inputs.bundle_platform == 'linux' && '[{"os":"ubuntu-24.04","python":".venv/bin/python"}]' || '[{"os":"ubuntu-24.04","python":".venv/bin/python"},{"os":"windows-latest","python":"python"},{"os":"macos-latest","python":"python"}]') }}
     steps:
       - uses: actions/checkout@v7
         with:

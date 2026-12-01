@@ -4,6 +4,6 @@
 
 from .core import ConnectionOptions, Tunnel, TunnelError
 
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 
 __all__ = ["ConnectionOptions", "Tunnel", "TunnelError"]
