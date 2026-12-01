@@ -27,7 +27,7 @@ sovagrid_connect = ["legal/*", "legal/third-party/*"]
 python_version = "3.9"
 strict = true
 warn_unused_configs = true
-files = ["sovagrid_connect"]
+files = ["sovagrid_connect", "bundle", "tools"]
 
 [tool.ruff]
 target-version = "py39"

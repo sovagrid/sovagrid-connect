@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Jigokuraku01
 """Pinned root-only VPN source probe. It never opens a Docker or VPN socket."""
 
-SCRIPT = r'''
+SCRIPT = r'''from __future__ import annotations
+
 import hashlib, json, os, pathlib, re, stat, sys
 
 ROOT = pathlib.Path('/opt/sovagrid-src')
@@ -12,28 +13,28 @@ SHA = re.compile(r'[0-9a-f]{64}\Z')
 DEPLOY = ('sovagrid-amnezia-ctl', 'sovagrid-amnezia-broker',
           'sovagrid-amnezia-control.service', 'sovagrid-amnezia-control.socket')
 
-def need(condition):
+def need(condition: object) -> None:
     if not condition:
         raise ValueError('SOURCE_UNVERIFIED')
 
-def unique(pairs):
+def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     value = {}
     for key, item in pairs:
         need(key not in value)
         value[key] = item
     return value
 
-def directory(path):
+def directory(path: pathlib.Path) -> None:
     info = path.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
 
-def regular(path, modes, limit):
+def regular(path: pathlib.Path, modes: set[int], limit: int) -> bytes:
     info = path.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
          stat.S_IMODE(info.st_mode) in modes and 0 < info.st_size <= limit)
     return path.read_bytes()
 
-def check(expected, feature):
+def check(expected: str, feature: str) -> dict[str, object]:
     need(os.geteuid() == 0 and SHA.fullmatch(expected) is not None and
          feature in ('routing', 'amnezia'))
     for path in (pathlib.Path('/opt'), ROOT, SOURCE, SOURCE / 'sovagrid_vpn',

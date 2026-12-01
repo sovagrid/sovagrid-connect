@@ -24,7 +24,8 @@ _HELPER = "/opt/sovagrid-src/sovagrid-blueprint/deploy/local_operations.py"
 # Standard-library-only probe. It runs before installed helper code and proves
 # that the local helper and its imported promotion module belong to the exact
 # approved, root-owned bundle. It returns no token or CA bytes.
-_SOURCE_PROBE = r'''
+_SOURCE_PROBE = r'''from __future__ import annotations
+
 import hashlib, json, pathlib, re, stat, sys, uuid
 expected = sys.argv[1]
 assert re.fullmatch('[0-9a-f]{64}', expected)
@@ -33,7 +34,7 @@ for path in (root, root / 'sovagrid-blueprint', root / 'sovagrid-blueprint/deplo
              pathlib.Path('/var/lib/sovagrid-promotion')):
     info = path.lstat()
     assert stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
-def checked_file(path, modes, limit):
+def checked_file(path: pathlib.Path, modes: set[int], limit: int) -> bytes:
     info = path.lstat()
     assert stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
     assert stat.S_IMODE(info.st_mode) in modes and 0 < info.st_size <= limit

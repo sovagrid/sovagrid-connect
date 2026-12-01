@@ -5,7 +5,25 @@
 from .local_operations import _SOURCE_PROBE
 
 
-_TEMPLATE = r'''
+_TEMPLATE = r'''from __future__ import annotations
+from collections.abc import Sequence
+from typing import IO, TypedDict, cast
+
+class SourceProof(TypedDict):
+    protocol: int
+    manifest_sha256: str
+    local_server_id: str
+    commands: bool
+
+class ReadyProof(TypedDict):
+    protocol: int
+    phase: str
+    manifest_sha256: str
+    local_server_id: str
+    commands_enabled: bool
+    external_agent_preserved: bool
+    state_revision: str
+
 import fcntl, hashlib, json, os, pathlib, re, select, signal, sqlite3, stat, subprocess, sys, time, uuid
 
 PROBE = __SOURCE_PROBE__
@@ -18,39 +36,40 @@ SHA = re.compile(r'[0-9a-f]{64}\Z')
 class Refused(Exception):
     pass
 
-def need(value, reason):
+def need(value: object, reason: str) -> None:
     if not value:
         raise Refused(reason)
 
-def unique(pairs):
+def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = {}
     for key, value in pairs:
         need(key not in result, 'STATE')
         result[key] = value
     return result
 
-def json_object(raw):
+def json_object(raw: bytes) -> dict[str, object]:
     need(len(raw) <= 4096, 'STATE')
     value = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
     need(isinstance(value, dict) and type(value.get('protocol')) is int and
          value['protocol'] == 1, 'STATE')
-    return value
+    return cast(dict[str, object], value)
 
-def checked_run(argv, *, timeout=90):
+def checked_run(argv: Sequence[str], *, timeout: float=90) -> dict[str, object]:
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, check=False, timeout=timeout,
                             env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
     need(result.returncode == 0 and len(result.stdout) <= 4096, 'INSPECT')
     return json_object(result.stdout)
 
-def readiness(expected, *, metric_since=None):
+def readiness(expected: str, *, metric_since: int | None=None) -> ReadyProof:
     need(os.geteuid() == 0 and SHA.fullmatch(expected) is not None, 'ROOT_OR_DIGEST')
-    source = checked_run(['/usr/bin/python3', '-I', '-c', PROBE, expected])
-    need(set(source) == {'protocol', 'manifest_sha256', 'local_server_id', 'commands'} and
-         source['manifest_sha256'] == expected and
-         type(source['commands']) is bool and
-         isinstance(source['local_server_id'], str) and
-         str(uuid.UUID(source['local_server_id'])) == source['local_server_id'], 'SOURCE')
+    source_reply = checked_run(['/usr/bin/python3', '-I', '-c', PROBE, expected])
+    need(set(source_reply) == {'protocol', 'manifest_sha256', 'local_server_id', 'commands'} and
+         source_reply['manifest_sha256'] == expected and
+         type(source_reply['commands']) is bool and
+         isinstance(source_reply['local_server_id'], str) and
+         str(uuid.UUID(source_reply['local_server_id'])) == source_reply['local_server_id'], 'SOURCE')
+    source = cast(SourceProof, source_reply)
     state = checked_run(['/usr/bin/python3', '-I', str(HELPER), 'inspect'])
     need(set(state) == {'protocol', 'phase', 'external_agent_preserved',
                         'baseline_sha256', 'pinned_manifest_sha256',
@@ -90,7 +109,7 @@ def readiness(expected, *, metric_since=None):
             'commands_enabled': source['commands'],
             'external_agent_preserved': True, 'state_revision': revision}
 
-def lock_root():
+def lock_root() -> int:
     need(not LOCK.is_symlink(), 'LOCK')
     fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     info = os.fstat(fd)
@@ -103,7 +122,7 @@ def lock_root():
         raise Refused('BUSY')
     return fd
 
-def private_log():
+def private_log() -> int:
     info = LOG_DIR.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and
          stat.S_IMODE(info.st_mode) == 0o700, 'LOG')
@@ -119,14 +138,14 @@ def private_log():
          stat.S_IMODE(info.st_mode) == 0o600, 'LOG')
     return fd
 
-def stop_group(process):
+def stop_group(process: subprocess.Popen[bytes]) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
     process.wait(timeout=10)
 
-def enable(expected, revision):
+def enable(expected: str, revision: str) -> ReadyProof:
     need(SHA.fullmatch(revision) is not None, 'EXPECTED_STATE')
     fd = lock_root()
     try:
@@ -144,14 +163,14 @@ def enable(expected, revision):
             remaining = 2 * 1024 * 1024
             truncated = False
             deadline = time.monotonic() + 540
-            with process.stdout:
+            with cast(IO[bytes], process.stdout) as command_output:
                 while True:
                     remaining_time = deadline - time.monotonic()
                     if remaining_time <= 0 or not select.select(
-                            [process.stdout], [], [], remaining_time)[0]:
+                            [command_output], [], [], remaining_time)[0]:
                         stop_group(process)
                         raise Refused('ENABLE_TIMEOUT')
-                    block = os.read(process.stdout.fileno(), 64 * 1024)
+                    block = os.read(command_output.fileno(), 64 * 1024)
                     if not block:
                         break
                     kept = block[:remaining]

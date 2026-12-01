@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Protocol, TypedDict
 
 
 class ArtifactMetadata(TypedDict):
@@ -63,3 +63,9 @@ class RestoreReply(_OperationFields, total=False):
     retry_available: bool
     apply_review_sha256: object
     terminal_sha256: object
+
+
+class RestoreStore(Protocol):
+    """Persistence needed by the transfer controller; browsing belongs to the UI."""
+
+    def save(self, value: RestoreRecord) -> None: ...

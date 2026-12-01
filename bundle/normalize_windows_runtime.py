@@ -50,7 +50,7 @@ def version_key(path: Path) -> tuple[int, ...]:
 
 
 def redist_vcruntime() -> Path:
-    candidates = []
+    candidates: list[Path] = []
     for root in visual_studio_roots():
         candidates.extend((root / "VC" / "Redist" / "MSVC").glob(
             "*/x64/Microsoft.VC*.CRT/VCRUNTIME140.dll"

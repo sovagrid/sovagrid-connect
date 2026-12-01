@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 from pathlib import Path
 import platform
@@ -14,6 +15,7 @@ import shutil
 import ssl
 import sys
 import zlib
+from typing import Protocol, TypedDict, cast
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,10 +23,26 @@ STATIC = ROOT / "sovagrid_connect" / "legal" / "third-party"
 DIST = ROOT / "dist"
 
 
-def runtime_inventory() -> dict:
+class PyInstallerRuntime(Protocol):
+    __version__: str
+
+
+class RuntimeInventory(TypedDict):
+    sovagrid_connect: str
+    platform: str
+    python: str
+    tcl: str
+    openssl: str
+    zlib: str
+    pyinstaller: str
+    python_executable: str
+    static_notices_sha256: dict[str, str]
+
+
+def runtime_inventory() -> RuntimeInventory:
     """Refuse runtime drift rather than shipping notices for a different build."""
     import tkinter
-    import PyInstaller
+    pyinstaller = cast(PyInstallerRuntime, importlib.import_module("PyInstaller"))
     from sovagrid_connect import __version__
 
     system = platform.system()
@@ -37,15 +55,15 @@ def runtime_inventory() -> dict:
         raise RuntimeError(f"No audited runtime notices for {system}")
     actual = (platform.python_version(), str(tkinter.Tcl().call("info", "patchlevel")),
               ssl.OPENSSL_VERSION.split()[1])
-    if actual != expected[system] or PyInstaller.__version__ != "6.22.3":
-        raise RuntimeError(f"Runtime versions need a notice audit: {actual}, PyInstaller {PyInstaller.__version__}")
+    if actual != expected[system] or pyinstaller.__version__ != "6.22.3":
+        raise RuntimeError(f"Runtime versions need a notice audit: {actual}, PyInstaller {pyinstaller.__version__}")
     if system == "Windows" and zlib.ZLIB_RUNTIME_VERSION != "1.3.1":
         raise RuntimeError(f"Windows zlib version needs a notice audit: {zlib.ZLIB_RUNTIME_VERSION}")
     return {
         "sovagrid_connect": __version__,
         "platform": system, "python": actual[0], "tcl": actual[1],
         "openssl": actual[2], "zlib": zlib.ZLIB_RUNTIME_VERSION,
-        "pyinstaller": PyInstaller.__version__,
+        "pyinstaller": pyinstaller.__version__,
         "python_executable": sys.executable,
         "static_notices_sha256": {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest()

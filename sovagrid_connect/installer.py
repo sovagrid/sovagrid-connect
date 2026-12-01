@@ -28,6 +28,7 @@ from typing import IO, Callable
 from collections.abc import Iterator
 
 from .askpass import helper_path
+from .installer_transport import ProcessOwner
 from .core import ConnectionOptions, TunnelError, _safe_config_directory, _ssh_config
 from .remote_update import REMOTE_SCRIPT
 from .server_status import STATUS_COMMAND, STATUS_MARKER, STATUS_SCRIPT, ServerStatus, parse_status
@@ -942,7 +943,7 @@ class ServerInstaller:
             raise InstallError(_REFUSALS[refusal])
         return markers
 
-    def _read_bounded(self, process: subprocess.Popen[bytes], *, timeout: float, limit: int = 4096) -> bytes:
+    def _read_bounded(self: ProcessOwner, process: subprocess.Popen[bytes], *, timeout: float, limit: int = 4096) -> bytes:
         """Read a small fixed remote status without displaying arbitrary SSH output."""
         timed_out = threading.Event()
 

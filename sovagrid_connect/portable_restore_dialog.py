@@ -3,7 +3,9 @@
 """Restore a portable backup onto a clean SSH target without shell commands."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import Optional, cast
+from .portable_restore_types import RestoreRecord, RestoreReply
 from .theme import ThemeManager
 from .core import ConnectionOptions
 
@@ -42,7 +44,7 @@ BLOCKERS = {
 }
 
 
-def review_text(reply, record, options: ConnectionOptions) -> str:
+def review_text(reply: RestoreReply, record: RestoreRecord, options: ConnectionOptions) -> str:
     lines = [f"Цель: {options.user}@{options.host}:{options.port}",
              f"Копия: {record['request']['archive_id']}",
              f"Операция: {record['operation_id']}",
@@ -80,12 +82,13 @@ class PortableRestoreDialog:
         self.root, self.options, self.on_closed, self.on_ready = root, options, on_closed, on_ready
         self.factory, self.bundle_loader = controller_factory, bundle_loader
         self.store = store or RestoreRecordStore.default()
-        self.controller = None
-        self.record = self.reply = None
+        self.controller: PortableRestoreController | None = None
+        self.record: RestoreRecord | None = None
+        self.reply: RestoreReply | None = None
         self.busy = self.closed = False
-        self.events = queue.SimpleQueue()
+        self.events: queue.SimpleQueue[tuple[str, object]] = queue.SimpleQueue()
         self.next_poll = 0.0
-        self.history = {}
+        self.history: dict[str, RestoreRecord] = {}
         self.folder = tk.StringVar()
         self.selection = tk.StringVar(value="Новая операция")
         self.status = tk.StringVar(value="Выберите папку с пятью файлами переносимой копии.")
@@ -188,7 +191,7 @@ class PortableRestoreDialog:
 
     def controls(self) -> None:
         idle = not self.busy
-        state = self.reply or {}
+        state: Mapping[str, object] = self.reply or {}
         active = state.get("worker_active") is True
         self.prepare_button.configure(state="normal" if idle and self.folder.get() and not active and
                                       state.get("phase") not in ("committed", "recovery_required", "rolled_back") else "disabled")
@@ -205,7 +208,7 @@ class PortableRestoreDialog:
         self.choose_button.configure(state="normal" if idle and not active else "disabled")
         self.saved.configure(state="readonly" if idle else "disabled")
 
-    def run(self, task) -> None:
+    def run(self, task: Callable[[PortableRestoreController], tuple[RestoreRecord, RestoreReply]]) -> None:
         if self.busy or self.closed:
             return
         self.busy = True
@@ -219,7 +222,7 @@ class PortableRestoreDialog:
 
         def worker() -> None:
             try:
-                self.events.put(("result", task(self.controller)))
+                self.events.put(("result", task(cast(PortableRestoreController, self.controller))))
             except (InstallError, OSError, ValueError) as exc:
                 self.events.put(("error", (str(exc), getattr(self.controller, "current_record", None))))
             except Exception:
@@ -232,8 +235,8 @@ class PortableRestoreDialog:
         if self.busy or not self.folder.get():
             return
         if self.record and self.reply and self.reply.get("registered") is True:
-            saved = deepcopy(self.record)
-            self.run(lambda controller: (saved, controller.action(saved, "preview")))
+            active_saved = deepcopy(self.record)
+            self.run(lambda controller: (active_saved, controller.action(active_saved, "preview")))
             return
         folder, saved = Path(self.folder.get()), deepcopy(self.record)
         if not messagebox.askyesno("Подготовить восстановление",
@@ -244,7 +247,7 @@ class PortableRestoreDialog:
                 "Применение копии потребует отдельного подтверждения после проверки плана.", parent=self.window):
             return
 
-        def task(controller):
+        def task(controller: PortableRestoreController) -> tuple[RestoreRecord, RestoreReply]:
             runner = Path(saved["runner_path"]) if saved else self.bundle_loader(
                 progress=lambda text: self.events.put(("progress", text)))
             return controller.prepare(folder, runner, record=saved)
@@ -270,7 +273,7 @@ class PortableRestoreDialog:
             self.reply = None
             self.controls()
             return
-        self.run(lambda controller: (saved, controller.action(saved, "start", apply_review_sha256=digest)))
+        self.run(lambda controller: (saved, controller.action(saved, "start", apply_review_sha256=cast(str, digest))))
 
     def recover(self) -> None:
         saved = deepcopy(self.record)
@@ -293,7 +296,7 @@ class PortableRestoreDialog:
                 self.reply = None
                 self.controls()
                 return
-            self.run(lambda controller: (saved, controller.action(saved, "retry", terminal_sha256=terminal)))
+            self.run(lambda controller: (saved, controller.action(saved, "retry", terminal_sha256=cast(str, terminal))))
 
     def pump(self) -> None:
         if self.closed:
@@ -301,13 +304,13 @@ class PortableRestoreDialog:
         while not self.events.empty():
             event, payload = self.events.get()
             if event == "progress":
-                self.status.set(payload)
+                self.status.set(cast(str, payload))
                 continue
             self.busy = False
             self.progress.stop()
             self.reload_history()
             if event == "error":
-                message, saved = payload
+                message, saved = cast(tuple[str, Optional[RestoreRecord]], payload)
                 if saved is not None:
                     self.record = saved
                 self.reply = None
@@ -316,7 +319,7 @@ class PortableRestoreDialog:
                           (f"\nСохранённая операция: {self.record['operation_id']}\nПроверьте её состояние перед повтором."
                            if self.record else ""))
             else:
-                self.record, self.reply = payload
+                self.record, self.reply = cast(tuple[RestoreRecord, RestoreReply], payload)
                 self.show(review_text(self.reply, self.record, self.options))
                 self.status.set(PHASES.get(self.reply["phase"], "Состояние получено"))
                 if self.reply.get("worker_active") or self.reply["phase"] in ("accepted", "starting", "applying", "recovering"):

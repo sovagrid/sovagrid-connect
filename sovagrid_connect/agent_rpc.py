@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import cast
 
 from .core import ConnectionOptions
+from .installer_transport import InstallerTransport
 from .installer import InstallError, ServerInstaller, _snapshot_with_digest
 from .enrollment_protocol import (ACTIONS, FEATURE_ACTIONS, ERROR_MESSAGES, MAX_RPC, HelperError, ProtocolError,
     decode_reply, validate_platform, validate_request, validate_stage_descriptor)
@@ -126,30 +127,80 @@ class _WindowsJob:
 
 # This source is carried by the trusted Connect executable, not read from the
 # remote source tree. It runs before any bundled helper code is executed.
-_REMOTE_COMMON = r'''
-import base64, fcntl, hashlib, io, json, os, pathlib, re, shutil, stat, sys, tarfile
+_REMOTE_COMMON = r'''from __future__ import annotations
+from typing import TypedDict, cast
+
+class Component(TypedDict):
+    commit: str
+    file_count: int
+
+class Manifest(TypedDict):
+    format: int
+    components: dict[str, Component]
+    sha256: dict[str, str]
+
+class StageDescriptor(TypedDict):
+    remote_dir: str
+    sha256: str
+    source_manifest_sha256: str
+    helper_sha256: str
+    stage_id: str
+
+class StageMarker(TypedDict):
+    protocol: int
+    stage: StageDescriptor
+    complete: bool
+
+class EnrollmentState(TypedDict):
+    kind: str
+    source_files: dict[str, str]
+    source_manifest_sha256: str
+
+class Envelope(TypedDict):
+    role: str
+    action: str
+    stage: StageDescriptor | None
+    payload: dict[str, object]
+
+class ExpectedState(TypedDict):
+    source_manifest_sha256: str
+    features_sha256: str
+    policy_sha256: str
+    state_sha256: str
+
+class StageHeader(TypedDict):
+    protocol: int
+    stage: StageDescriptor
+    archive_size: int
+
+class StageCommand(TypedDict):
+    stage: StageDescriptor
+    action: str
+from collections.abc import Mapping
+
+import fcntl, hashlib, json, os, pathlib, re, stat, sys
 MAX=32768
 SELF='sovagrid-blueprint/deploy/remote_agent.py'
 TARGET='/opt/sovagrid-agent-installer/remote_agent.py'
 COMPONENTS={'sovagrid-blueprint','sovagrid-agent','sovagrid-hub','sovagrid-web','sovagrid-vpn'}
 SHA=re.compile(r'[0-9a-f]{64}\Z')
 class Stop(Exception):
-    def __init__(self,code): self.code=code
-def need(condition,code='SOURCE_UNTRUSTED'):
+    def __init__(self,code: str) -> None: self.code=code
+def need(condition: object,code: str='SOURCE_UNTRUSTED') -> None:
     if not condition: raise Stop(code)
-def pairs(items):
+def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
     value={}
     for key,item in items:
         need(key not in value,'INVALID_REQUEST'); value[key]=item
     return value
-def parse(raw):
+def parse(raw: bytes) -> object:
     try: return json.loads(raw,object_pairs_hook=pairs)
     except (ValueError,UnicodeError,TypeError,RecursionError): raise Stop('INVALID_REQUEST') from None
-def emit(value): sys.stdout.buffer.write(json.dumps(value,separators=(',',':')).encode()+b'\n'); sys.stdout.buffer.flush()
-def failure(code): emit({'protocol':1,'ok':False,'error':code})
-def exact(value,fields): need(isinstance(value,dict) and set(value)==set(fields),'INVALID_REQUEST')
-def root(): need(os.geteuid()==0,'ROOT_REQUIRED')
-def inspect(path,directory=False,private=False):
+def emit(value: object) -> None: sys.stdout.buffer.write(json.dumps(value,separators=(',',':')).encode()+b'\n'); sys.stdout.buffer.flush()
+def failure(code: str) -> None: emit({'protocol':1,'ok':False,'error':code})
+def exact(value: object,fields: set[str]) -> None: need(isinstance(value,dict) and set(value)==set(fields),'INVALID_REQUEST')
+def root() -> None: need(os.geteuid()==0,'ROOT_REQUIRED')
+def inspect(path: str | pathlib.Path,directory: bool=False,private: bool=False) -> os.stat_result:
     path=pathlib.Path(path)
     need(path.is_absolute() and '..' not in path.parts)
     for parent in reversed(path.parents):
@@ -161,7 +212,7 @@ def inspect(path,directory=False,private=False):
     need(stat.S_ISDIR(item.st_mode) if directory else stat.S_ISREG(item.st_mode) and item.st_nlink==1)
     if private: need(stat.S_IMODE(item.st_mode)==(0o700 if directory else 0o600))
     return item
-def read(path,limit,private=False):
+def read(path: str,limit: int,private: bool=False) -> bytes:
     inspect(path,private=private)
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
     try:
@@ -175,7 +226,7 @@ def read(path,limit,private=False):
         need(len(data)<=limit)
         return bytes(data)
     finally: os.close(fd)
-def file_hash(path,limit):
+def file_hash(path: str,limit: int) -> tuple[str, int]:
     inspect(path)
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
     try:
@@ -187,14 +238,15 @@ def file_hash(path,limit):
             total+=len(chunk); need(total<=limit); result.update(chunk)
         return result.hexdigest(),total
     finally: os.close(fd)
-def safe_name(name):
+def safe_name(name: object) -> str:
     need(isinstance(name,str) and 1<=len(name)<=240 and name.isascii() and '\\' not in name)
+    name=cast(str,name)
     parts=name.split('/')
     need(all(part not in ('','.','..') and re.fullmatch(r'[A-Za-z0-9_.@-]+',part) for part in parts))
     need(name=='sovagrid-bundle.json' or parts[0] in COMPONENTS)
     return name
-def manifest(raw):
-    value=parse(raw); exact(value,{'format','components','sha256'})
+def manifest(raw: bytes) -> Manifest:
+    value_raw=parse(raw); exact(value_raw,{'format','components','sha256'}); value=cast(Manifest,value_raw)
     need(type(value['format']) is int and value['format']==1 and isinstance(value['components'],dict) and set(value['components'])==COMPONENTS)
     need(isinstance(value['sha256'],dict) and 1<=len(value['sha256'])<=4096 and SELF in value['sha256'])
     for name,sha in value['sha256'].items(): safe_name(name); need(isinstance(sha,str) and SHA.fullmatch(sha))
@@ -203,12 +255,12 @@ def manifest(raw):
         need(isinstance(record['commit'],str) and re.fullmatch(r'[0-9a-f]{40}',record['commit']))
         need(type(record['file_count']) is int and record['file_count']>0 and record['file_count']==sum(n.startswith(name+'/') for n in value['sha256']))
     return value
-def source(path,expected_manifest=None,expected_helper=None,caller_manifest=None):
+def source(path: str,expected_manifest: str | None=None,expected_helper: str | None=None,caller_manifest: str | None=None) -> bytes:
     inspect(path,directory=True)
     raw=read(path+'/sovagrid-bundle.json',524288)
     need(expected_manifest is None or hashlib.sha256(raw).hexdigest()==expected_manifest,'SOURCE_CHANGED')
     need(caller_manifest is None or hashlib.sha256(raw).hexdigest()==caller_manifest,'STALE_PREVIEW')
-    value=manifest(raw); actual=set(); expanded=0; entries=0
+    value=manifest(raw); actual: set[str]=set(); expanded=0; entries=0
     for directory,dirs,files in os.walk(path,followlinks=False):
         inspect(directory,directory=True)
         for name in dirs: inspect(directory+'/'+name,directory=True)
@@ -224,33 +276,35 @@ def source(path,expected_manifest=None,expected_helper=None,caller_manifest=None
     need(b'SOVAGRID_REMOTE_AGENT_HELPER_V1' in code)
     need(expected_helper is None or hashlib.sha256(code).hexdigest()==expected_helper,'SOURCE_CHANGED')
     return code
-def descriptor(value):
+def descriptor(value: object) -> StageDescriptor:
     exact(value,{'remote_dir','sha256','source_manifest_sha256','helper_sha256','stage_id'})
+    value=cast(StageDescriptor,value)
     need(isinstance(value['stage_id'],str) and re.fullmatch(r'[0-9a-f]{32}',value['stage_id']),'INVALID_REQUEST')
     need(value['remote_dir']=='/var/tmp/sovagrid-agent-enroll.'+value['stage_id'],'INVALID_REQUEST')
-    need(all(isinstance(value[key],str) and SHA.fullmatch(value[key]) for key in ('sha256','source_manifest_sha256','helper_sha256')),'INVALID_REQUEST')
+    need(all(isinstance(cast(Mapping[str, str],value)[key],str) and SHA.fullmatch(cast(Mapping[str, str],value)[key]) for key in ('sha256','source_manifest_sha256','helper_sha256')),'INVALID_REQUEST')
     return value
-def stage_info(value,complete=True):
+def stage_info(value: StageDescriptor,complete: bool=True) -> StageMarker:
     value=descriptor(value); path=value['remote_dir']
     if not os.path.lexists(path): raise Stop('STAGE_NOT_FOUND')
     inspect(path,directory=True,private=True)
-    marker=parse(read(path+'/stage.json',4096,private=True)); exact(marker,{'protocol','stage','complete'})
+    marker_raw=parse(read(path+'/stage.json',4096,private=True)); exact(marker_raw,{'protocol','stage','complete'}); marker=cast(StageMarker,marker_raw)
     need(type(marker['protocol']) is int and marker['protocol']==1 and marker['stage']==value and type(marker['complete']) is bool)
     if complete: need(marker['complete'],'STAGE_INCOMPLETE')
     return marker
-def stage_lock(value):
+def stage_lock(value: StageDescriptor) -> int:
     path=value['remote_dir']+'/rpc.lock'; inspect(path,private=True)
     fd=os.open(path,os.O_RDWR|os.O_NOFOLLOW)
     try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except BlockingIOError: os.close(fd); raise Stop('STAGE_BUSY')
     return fd
-def checked_stage(value):
+def checked_stage(value: StageDescriptor) -> bytes:
     stage_info(value)
     need(file_hash(value['remote_dir']+'/bundle.tar.gz',67108864)[0]==value['sha256'],'SOURCE_CHANGED')
     return source(value['remote_dir']+'/source',value['source_manifest_sha256'],value['helper_sha256'])
-def installed_target(caller_manifest=None):
+def installed_target(caller_manifest: str | None=None) -> bytes:
     state=parse(read('/var/lib/sovagrid-agent-enrollment/state.json',4194304,private=True))
     need(isinstance(state,dict) and state.get('kind')=='target' and isinstance(state.get('source_files'),dict))
+    state=cast(EnrollmentState,state)
     raw=read('/opt/sovagrid-agent-installer/source-manifest.json',524288)
     need(hashlib.sha256(raw).hexdigest()==state.get('source_manifest_sha256'),'SOURCE_CHANGED')
     need(caller_manifest is None or hashlib.sha256(raw).hexdigest()==caller_manifest,'STALE_PREVIEW')
@@ -310,10 +364,11 @@ sys.stdout.write(json.dumps(result,separators=(',',':'))+'\n')
 sys.exit(0 if result['ok'] else 1)
 '''
 
-_CALL_SCRIPT = _REMOTE_COMMON + r'''
+_CALL_SCRIPT = _REMOTE_COMMON + r'''import io
+
 try:
     root(); raw=sys.stdin.buffer.read(MAX+1); need(len(raw)<=MAX,'INVALID_REQUEST')
-    envelope=parse(raw); exact(envelope,{'role','action','stage','payload'})
+    envelope_raw=parse(raw); exact(envelope_raw,{'role','action','stage','payload'}); envelope=cast(Envelope,envelope_raw)
     role,action=envelope['role'],envelope['action']
     choices={'target-preview','target-prepare','target-transport','target-registered','target-activate','target-status','target-remove','hub-preview','hub-authorize','hub-status','hub-revoke','target-features-status','target-features-preview','target-features-apply'}
     need(role in ('hub','target') and action in choices and action.startswith(role+'-'),'INVALID_REQUEST')
@@ -323,6 +378,7 @@ try:
     requested=payload.get('expected'); caller_manifest=None
     if requested is not None:
         exact(requested,{'source_manifest_sha256','features_sha256','policy_sha256','state_sha256'})
+        requested=cast(ExpectedState,requested)
         need(all(isinstance(item,str) and SHA.fullmatch(item) for item in requested.values()),'INVALID_REQUEST')
         caller_manifest=requested['source_manifest_sha256']
     lock_fd=None
@@ -343,22 +399,25 @@ except Stop as error: failure(error.code); sys.exit(1)
 except Exception: failure('SOURCE_UNTRUSTED'); sys.exit(1)
 '''
 
-_STAGE_SCRIPT = _REMOTE_COMMON + r'''
-created=False; value=None
-def marker(complete):
-    path=value['remote_dir']+'/stage.json'
+_STAGE_SCRIPT = _REMOTE_COMMON + r'''import shutil, tarfile
+from typing import IO
+
+created=False; value: StageDescriptor | None=None
+def marker(complete: bool) -> None:
+    path=cast(StageDescriptor,value)['remote_dir']+'/stage.json'
     data=json.dumps({'protocol':1,'stage':value,'complete':complete},separators=(',',':')).encode()
     temporary=path+'.new'; fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,'wb') as stream: stream.write(data); stream.flush(); os.fsync(stream.fileno())
     os.replace(temporary,path)
-def cleanup():
+def cleanup() -> None:
     if created:
-        stage_info(value,False)
+        stage_info(cast(StageDescriptor,value),False)
         need(shutil.rmtree.avoids_symlink_attacks)
-        shutil.rmtree(value['remote_dir'])
+        shutil.rmtree(cast(StageDescriptor,value)['remote_dir'])
 try:
+    header:object
     root(); os.umask(0o077); header=sys.stdin.buffer.readline(4097); need(len(header)<=4096 and header.endswith(b'\n'),'INVALID_REQUEST')
-    header=parse(header); exact(header,{'protocol','stage','archive_size'})
+    header=parse(header); exact(header,{'protocol','stage','archive_size'}); header=cast(StageHeader,header)
     need(type(header['protocol']) is int and header['protocol']==1,'INVALID_REQUEST')
     value=descriptor(header['stage']); size=header['archive_size']
     need(type(size) is int and 0<size<=67108864,'INVALID_REQUEST')
@@ -375,7 +434,7 @@ try:
             output.write(chunk); digest.update(chunk); remaining-=len(chunk)
         need(not sys.stdin.buffer.read(1),'SOURCE_UNTRUSTED'); output.flush(); os.fsync(output.fileno())
     need(digest.hexdigest()==value['sha256'],'SOURCE_CHANGED')
-    base=value['remote_dir']+'/source'; os.mkdir(base,0o755); seen=set(); expanded=0
+    base=value['remote_dir']+'/source'; os.mkdir(base,0o755); seen: set[str]=set(); expanded=0
     with tarfile.open(value['remote_dir']+'/bundle.tar.gz','r:gz') as archive:
         need(not archive.pax_headers)
         for item in archive:
@@ -389,7 +448,7 @@ try:
             os.makedirs(str(pathlib.Path(absolute).parent),mode=0o755,exist_ok=True)
             fd=os.open(absolute,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,item.mode)
             with os.fdopen(fd,'wb') as output:
-                stream=archive.extractfile(item); need(stream is not None); remaining=item.size
+                stream=cast(IO[bytes],archive.extractfile(item)); need(stream is not None); remaining=item.size
                 while remaining:
                     chunk=stream.read(min(131072,remaining)); need(chunk); output.write(chunk); remaining-=len(chunk)
                 output.flush(); os.fsync(output.fileno())
@@ -405,10 +464,12 @@ except Exception:
     failure('SOURCE_UNTRUSTED'); sys.exit(1)
 '''
 
-_STAGE_CONTROL = _REMOTE_COMMON + r'''
+_STAGE_CONTROL = _REMOTE_COMMON + r'''import shutil
+
 try:
     root(); raw=sys.stdin.buffer.read(MAX+1); need(len(raw)<=MAX,'INVALID_REQUEST')
-    value=parse(raw); exact(value,{'stage','action'}); operation=value['action']; value=descriptor(value['stage'])
+    value:object
+    value=parse(raw); exact(value,{'stage','action'}); value=cast(StageCommand,value); operation=value['action']; value=descriptor(value['stage'])
     need(operation in ('recover','recover_cleanup','cleanup'),'INVALID_REQUEST')
     if operation=='cleanup' and not os.path.lexists(value['remote_dir']):
         emit({'protocol':1,'ok':True,'cleaned':True}); sys.exit(0)
@@ -451,7 +512,7 @@ class AgentRPC:
         self._prefix: str | None = None
         self._owner = object()
         self._stages: dict[str, Stage] = {}
-        self._installer = ServerInstaller(self.options, popen=self._spawn)
+        self._installer: InstallerTransport = ServerInstaller(self.options, popen=self._spawn)
         self._timeouts = {"preflight": 30, "stage": 180, "cleanup": 30,
             **{action: 30 for action in ACTIONS}, "target-prepare": 120, "target-transport": 60,
             "target-registered": 60, "target-activate": 60, "target-remove": 120, "hub-revoke": 120,

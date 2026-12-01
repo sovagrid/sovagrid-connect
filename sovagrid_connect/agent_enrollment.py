@@ -18,8 +18,8 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Optional, cast
 
-from .core import ConnectionOptions, Tunnel
-from .enrollment_api import EnrollmentAPI, EnrollmentAPIError
+from .core import ConnectionOptions
+from .enrollment_api import EnrollmentTunnel, EnrollmentAPI, EnrollmentAPIError
 from .enrollment_protocol import public_key_fingerprint, validate_platform
 from .enrollment_records import (
     BundleReference, ConnectionRecord, EnrollmentCleanup, EnrollmentRecord, EnrollmentReview, HubEndpoint,
@@ -100,7 +100,7 @@ def _endpoint(host: str, port: int, local_port: int) -> HubEndpoint:
 
 class AgentEnrollment:
     def __init__(
-        self, tunnel: Tunnel, *, journal: EnrollmentJournal | None = None,
+        self, tunnel: EnrollmentTunnel, *, journal: EnrollmentJournal | None = None,
         rpc_factory: Callable[..., AgentRPC] | None = None,
         api_factory: Callable[..., EnrollmentAPI] = EnrollmentAPI,
         progress: Callable[[str], None] | None = None,
@@ -125,33 +125,28 @@ class AgentEnrollment:
 
     @property
     def _record(self) -> EnrollmentRecord:
-        if self.record is None:
-            raise EnrollmentError("Запись установки ещё не создана.")
+        assert self.record is not None
         return self.record
 
     @property
     def _hub(self) -> AgentRPC:
-        if self.hub is None:
-            raise EnrollmentError("SSH-подключение к Hub ещё не подготовлено.")
+        assert self.hub is not None
         return self.hub
 
     @property
     def _target(self) -> AgentRPC:
-        if self.target is None:
-            raise EnrollmentError("SSH-подключение к новому серверу ещё не подготовлено.")
+        assert self.target is not None
         return self.target
 
     def _target_identity(self) -> TargetIdentity:
         target = self._record["target"]
-        if target is None:
-            raise EnrollmentError("Сервер ещё не подготовлен.")
+        assert target is not None
         return target
 
     @property
     def _hub_trust(self) -> HubTrust:
         trust = self._record["hub_trust"]
-        if trust is None:
-            raise EnrollmentError("Ключ SSH и сертификат Hub ещё не подтверждены.")
+        assert trust is not None
         return trust
 
     def _guard(self) -> None:

@@ -164,33 +164,36 @@ def _request(action: str, payload: object) -> PublicWebRequest:
 # complete root-owned five-component tree before ANY remote helper is compiled.
 # Keep a manifest snapshot across that verification and bind the exact bytes
 # being compiled to its hash, including during a concurrent managed update.
-_PUBLIC_SCRIPT = _REMOTE_COMMON + r'''
+_PUBLIC_SCRIPT = _REMOTE_COMMON + r'''import io
+from collections.abc import Callable
+from typing import Optional
+
 # SOVAGRID_PUBLIC_WEB_RPC_V1
-def public_failure(code):
+def public_failure(code: str) -> None:
     emit({'protocol':1,'ok':False,'error':{'code':code,'message':''}})
 try:
     root()
     incoming=sys.stdin.buffer.read(4097); need(len(incoming)<=4096,'INVALID_REQUEST')
-    request=parse(incoming); exact(request,{'action','payload'})
-    operation=request['action']; payload=request['payload']
+    request_raw=parse(incoming); exact(request_raw,{'action','payload'}); request=cast(dict[str,object],request_raw)
+    operation=cast(str,request['action']); payload=cast(dict[str,object],request['payload'])
     need(isinstance(operation,str) and operation in ('status','preview','apply','disable'),'INVALID_REQUEST')
     fields={'status':set(),'preview':{'config'},'apply':{'config','expected_state_sha256','source_manifest_sha256'},'disable':{'expected_state_sha256'}}
     exact(payload,fields[operation])
     source_root='/opt/sovagrid-src'
     manifest_raw=read(source_root+'/sovagrid-bundle.json',524288)
     pins=manifest(manifest_raw); manifest_sha=hashlib.sha256(manifest_raw).hexdigest()
-    source(source_root,expected_manifest=manifest_sha,caller_manifest=payload.get('source_manifest_sha256'))
+    source(source_root,expected_manifest=manifest_sha,caller_manifest=cast(Optional[str],payload.get('source_manifest_sha256')))
     relative='sovagrid-blueprint/deploy/public_web.py'
     need(relative in pins['sha256'])
     fixed=source_root+'/'+relative
     verified=read(fixed,1048576)
     need(hashlib.sha256(verified).hexdigest()==pins['sha256'][relative],'SOURCE_CHANGED')
     need(hashlib.sha256(read(source_root+'/sovagrid-bundle.json',524288)).hexdigest()==manifest_sha,'SOURCE_CHANGED')
-    namespace={'__name__':'sovagrid_verified_public_web','__file__':fixed}
+    namespace: dict[str,object]={'__name__':'sovagrid_verified_public_web','__file__':fixed}
     exec(compile(verified,fixed,'exec'),namespace)
     sys.argv=[fixed,operation]
     sys.stdin=io.TextIOWrapper(io.BytesIO(json.dumps(payload,separators=(',',':')).encode()))
-    sys.exit(namespace['main']())
+    sys.exit(cast(Callable[[],int],namespace['main'])())
 except Stop as error: public_failure(error.code); sys.exit(1)
 except SystemExit: raise
 except Exception: public_failure('SOURCE_UNTRUSTED'); sys.exit(1)

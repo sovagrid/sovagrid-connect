@@ -338,8 +338,7 @@ class RemoteFeaturesDialog:
             return
         self._invalidate()
         self.status.set("Подтверждаем администратора и загружаем серверы Hub…")
-        if controller is None:
-            raise InstallError("Подключение Hub не подготовлено")
+        controller = cast(RemoteAgentFeatures, controller)
         def run() -> object:
             try:
                 if previous is not None:

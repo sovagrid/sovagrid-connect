@@ -64,8 +64,7 @@ class ApprovedManifestMixin:
 
     def _required_manifest(self) -> str:
         manifest = self.approved_manifest_sha256
-        if manifest is None:
-            raise InstallError("Для этой операции нужен проверенный серверный выпуск")
+        assert manifest is not None
         return manifest
 
     @property

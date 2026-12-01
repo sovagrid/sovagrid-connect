@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from abc import ABC, abstractmethod
+from typing import Optional, cast
 from .theme import ThemeManager
 from .core import ConnectionOptions
 
@@ -38,7 +40,7 @@ SETTINGS_ACCESS_REASONS = {
 }
 
 
-class _Dialog:
+class _Dialog(ABC):
     def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_manifest_sha256: str | tuple[str, ...] | None,
                  title: str, heading: str, description: str) -> None:
         self.root, self.theme, self.options, self.on_closed = root, theme, options, on_closed
@@ -82,6 +84,18 @@ class _Dialog:
         self.close_button.pack(side="right")
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self._pump_after = self.window.after(100, self._pump)
+
+    @abstractmethod
+    def _controls(self) -> None:
+        """Refresh controls for the concrete VPN setup flow."""
+
+    @abstractmethod
+    def _invalidate(self) -> None:
+        """Discard the concrete flow's reviewed state."""
+
+    @abstractmethod
+    def _result(self, event: str, payload: object) -> None:
+        """Accept a result from this flow's background operation."""
 
     def _controller(self) -> VpnSetupController:
         if self.controller is None:
@@ -198,7 +212,7 @@ class RoutingDialog(_Dialog):
         self._invalidate()
         self.status.set("Проверяем Linux, nftables, инстансы и состояние маршрута…")
         controller = self._controller()
-        def operation():
+        def operation() -> tuple[tuple[str, ...], NftablesState, RoutingState | None]:
             names = controller.instances()
             name = selected if selected in names else names[0] if names else ""
             dependency = controller.nftables_status()
@@ -220,7 +234,7 @@ class RoutingDialog(_Dialog):
         name = self.name.get()
         self.status.set("APT устанавливает nftables; правила firewall не меняются этим шагом…")
         controller = self._controller()
-        def operation():
+        def operation() -> tuple[NftablesState, RoutingState | None]:
             installed = controller.nftables_install(dependency)
             state = controller.routing_preview(name) if name else None
             return installed, state
@@ -253,7 +267,7 @@ class RoutingDialog(_Dialog):
 
     def _result(self, event: str, payload: object) -> None:
         if event == "checked":
-            names, dependency, state = payload
+            names, dependency, state = cast(tuple[tuple[str, ...], NftablesState, Optional[RoutingState]], payload)
             self.choice.configure(values=names)
             self.dependency = dependency
             self.name.set(state.name if state else names[0] if names else "")
@@ -267,14 +281,14 @@ class RoutingDialog(_Dialog):
                 self.status.set("Нет VPN-инстансов для настройки маршрута.")
                 return
         elif event == "dependency":
-            dependency, state = payload
+            dependency, state = cast(tuple[NftablesState, Optional[RoutingState]], payload)
             self.dependency = dependency
             if state is None:
                 self._show(f"{dependency.nft_version} установлен. Создайте VPN-инстанс в панели.")
                 self.status.set("nftables установлен; VPN-инстансов пока нет.")
                 return
         else:
-            state = payload
+            state = cast(Optional[RoutingState], payload)
         if isinstance(state, RoutingState):
             self.state = state
             self._show("\n".join((
@@ -632,7 +646,7 @@ class AmneziaDialog(_Dialog):
             self.settings_access = payload
             if event != "settings_access":
                 self.settings_plan = None
-            reason = SETTINGS_ACCESS_REASONS.get(payload.reason, "Проверка завершена.")
+            reason = SETTINGS_ACCESS_REASONS.get(payload.reason or "", "Проверка завершена.")
             self._show("\n".join((
                 "ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ НА ИЗМЕНЕНИЕ AWG3",
                 f"Контейнер: {payload.container_id or 'не подтверждён'}",

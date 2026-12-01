@@ -31,8 +31,9 @@ from .host_backup import HostBackupController
 from .host_backup_request import HostBackupRequestStore, PrivateRequestDirectory
 from .core import ConnectionOptions
 from .host_backup_types import PortableReceipt
-from .portable_restore_types import ArtifactMetadata, RestoreRecord, RestoreReply, RestoreRequest, TransferState
+from .portable_restore_types import ArtifactMetadata, RestoreRecord, RestoreReply, RestoreRequest, TransferState, RestoreStore
 from .host_backup_transfer import _check_metadata, _publish_exclusive, _windows_publish
+from .installer_transport import InstallerTransport
 from .installer import InstallError, ServerInstaller, _snapshot_with_digest
 
 
@@ -338,8 +339,7 @@ class RestoreSSHStream:
         timer.start()
         try:
             stdin, stdout = self.process.stdin, self.process.stdout
-            if stdin is None or stdout is None:
-                raise OSError("missing SSH pipes")
+            assert stdin is not None and stdout is not None
             for data in (raw, payload):
                 view = memoryview(data)
                 while view:
@@ -371,13 +371,13 @@ class RestoreSSHStream:
 
 class PortableRestoreController:
     def __init__(self, options: ConnectionOptions, *, approved_archive_sha256: str,
-                 store: RestoreRecordStore | None = None, progress: Callable[[str], None] | None = None,
+                 store: RestoreStore | None = None, progress: Callable[[str], None] | None = None,
                  popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
                  artifacts_factory: Callable[..., PortableArtifacts] = PortableArtifacts,
                  record_target_id: str | None = None) -> None:
         if not isinstance(approved_archive_sha256, str) or SHA.fullmatch(approved_archive_sha256) is None:
             raise InstallError("Нужен закреплённый доверенный серверный пакет")
-        self.manager = ServerInstaller(options, popen=popen)
+        self.manager: InstallerTransport = ServerInstaller(options, popen=popen)
         self.options = self.manager.options
         if record_target_id is not None and (not isinstance(record_target_id, str) or
                                              SHA.fullmatch(record_target_id) is None):

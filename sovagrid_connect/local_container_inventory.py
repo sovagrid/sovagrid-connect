@@ -24,7 +24,8 @@ _HELPER = "/opt/sovagrid-src/sovagrid-blueprint/deploy/local_container_inventory
 
 # This runs before any installed helper. It checks exactly the executable and
 # imported source against the approved root-owned bundle, including the pin.
-_SOURCE_PROBE = r'''
+_SOURCE_PROBE = r'''from __future__ import annotations
+
 import hashlib, json, os, pathlib, re, stat, sys, uuid
 expected = sys.argv[1]
 assert re.fullmatch('[0-9a-f]{64}', expected)
@@ -34,7 +35,7 @@ for path in (pathlib.Path('/opt'), root, root/'sovagrid-blueprint',
              root/'sovagrid-agent/deploy', pathlib.Path('/var/lib/sovagrid-promotion')):
     info = path.lstat()
     assert stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
-def checked(path, modes, maximum):
+def checked(path: pathlib.Path, modes: set[int], maximum: int) -> bytes:
     info = path.lstat()
     assert stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
     assert info.st_nlink == 1 and stat.S_IMODE(info.st_mode) in modes

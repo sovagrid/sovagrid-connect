@@ -5,6 +5,9 @@
 from __future__ import annotations
 
 import queue
+from collections.abc import Callable
+from functools import partial
+from typing import Optional, cast
 import os
 import sys
 import threading
@@ -20,7 +23,7 @@ from .core import Tunnel
 from .ssh_route import (ConnectionOptions, SSHJumpHost, connection_with_ssh_hops,
                         describe_ssh_route, display_ssh_endpoint)
 from .installer import (InstallError, InstallFeatures, PreparedUpdate, ServerInstaller,
-                        UpdatePreview, nearby_server_bundle, parse_journal_units)
+                        UpdatePreview, FeatureState, nearby_server_bundle, parse_journal_units)
 from .server_bundle_download import (PUBLISHED_SERVER_VERSION, PUBLISHED_SERVER_SOURCE_SHA256, cached_published_server_bundle,
                                      downloaded_server_bundle)
 from .ssh_profiles import OpenSSHProfiles, ProfileImportError
@@ -46,6 +49,8 @@ from .portable_restore_dialog import PortableRestoreDialog
 from .vpn_setup_dialog import RoutingDialog, AmneziaDialog
 from .promotion import verify_promoted_panel
 from .server_status import ServerStatus
+from .server_timer import ServerTimerStatus
+from .promotion_protocol import PromotionState
 from .ssh_grant import LoopbackGrantBroker
 from .auto_update import (AutoUpdatePolicyStore, AutoUpdateError,
                           run_pinned_update, target_id)
@@ -118,7 +123,7 @@ class Launcher:
         self.update_preview: UpdatePreview | None = None
         self.update_prepared: PreparedUpdate | None = None
         self.update_source_path: Path | None = None
-        self.update_source_controls: list[ttk.Widget] = []
+        self.update_source_controls: list[ttk.Button | ttk.Radiobutton] = []
         self.update_auto_button: ttk.Button | None = None
         self.update_server_auto_button: ttk.Button | None = None
         self.update_server_status_button: ttk.Button | None = None
@@ -190,10 +195,10 @@ class Launcher:
             self.values[key] = variable
             ttk.Entry(frame, textvariable=variable, width=38).grid(row=row, column=1, sticky="ew", padx=(12, 0), pady=3)
             if key == "identity":
-                ttk.Button(frame, text="Выбрать…", command=lambda selected=key: self.choose_key(selected)).grid(
+                ttk.Button(frame, text="Выбрать…", command=partial(self.choose_key, key)).grid(
                     row=row, column=2, padx=(8, 0), pady=3
                 )
-                ttk.Button(frame, text="Создать…", command=lambda selected=key: self.open_key_generation(selected)).grid(
+                ttk.Button(frame, text="Создать…", command=partial(self.open_key_generation, key)).grid(
                     row=row, column=3, padx=(8, 0), pady=3
                 )
             elif key == "host":
@@ -328,7 +333,7 @@ class Launcher:
             backup_row, text="Восстановить из копии…", command=self.open_restore)
         self.restore_button.pack(side="left", padx=(8, 0))
 
-        def select_theme(_event=None) -> None:
+        def select_theme(_event: object = None) -> None:
             selected = CHOICES.get(theme_value.get())
             if selected is not None and not self.theme.apply(selected):
                 messagebox.showwarning("Тема SovaGrid Connect", "Тема применена, но не удалось сохранить выбор.",
@@ -346,21 +351,21 @@ class Launcher:
         root.after(100, self.pump)
         root.after(60000, self._auto_update_tick)
 
-    def _scroll_main(self, event) -> None:
+    def _scroll_main(self, event: tk.Event[tk.Misc]) -> None:
         if self.main_canvas.yview() != (0.0, 1.0):
             direction = -1 if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0 else 1
             self.main_canvas.yview_scroll(direction * 3, "units")
 
-    def _reveal_main_focus(self, event) -> None:
+    def _reveal_main_focus(self, event: tk.Event[tk.Misc]) -> None:
         widget = event.widget
-        ancestor = widget
+        ancestor: tk.Misc | None = widget
         while ancestor is not None and ancestor is not self.main_body:
             ancestor = getattr(ancestor, "master", None)
         if ancestor is None:
             return
         top = widget.winfo_rooty() - self.main_body.winfo_rooty()
         bottom = top + widget.winfo_height()
-        visible_top = self.main_canvas.canvasy(0)
+        visible_top = cast(Callable[[int], float], self.main_canvas.canvasy)(0)
         visible_bottom = visible_top + self.main_canvas.winfo_height()
         target = top - 5 if top < visible_top else bottom - self.main_canvas.winfo_height() + 5
         if top < visible_top or bottom > visible_bottom:
@@ -715,12 +720,13 @@ class Launcher:
         if self.closing:
             self.on_close()
 
-    def promotion_ready(self, options: ConnectionOptions, state) -> None:
+    def promotion_ready(self, options: ConnectionOptions, state: PromotionState) -> None:
         """Open only after a separate SSH health and local Agent metric proof."""
         if self.connecting or self.installing or state.local_server_id is None:
             return
         if self.promotion_window is not None:
             self.promotion_window.close()
+        local_server_id = state.local_server_id
         self.disconnect()
         try:
             tunnel = Tunnel(options, gui_prompts=True)
@@ -735,7 +741,7 @@ class Launcher:
         def worker() -> None:
             try:
                 tunnel.start(timeout=180)
-                verify_promoted_panel(tunnel, state.local_server_id)
+                verify_promoted_panel(tunnel, local_server_id)
                 if self.closing:
                     tunnel.close()
                     return
@@ -834,7 +840,7 @@ class Launcher:
         third_text.pack(side="left", fill="both", expand=True)
         third_scroll.pack(side="right", fill="y")
 
-        def show_notice(_event=None) -> None:
+        def show_notice(_event: object = None) -> None:
             third_text.configure(state="normal")
             third_text.delete("1.0", "end")
             third_text.insert("1.0", third_party_document(selected.get()))
@@ -888,7 +894,7 @@ class Launcher:
             preview.insert("1.0", text)
             preview.configure(state="disabled")
 
-        def select(_event=None) -> None:
+        def select(_event: object = None) -> None:
             nonlocal selected_profile
             selected_profile = None
             apply_button.configure(state="disabled")
@@ -1203,7 +1209,7 @@ class Launcher:
             if source_mode.get() == "release":
                 displayed_bundle.set("Автоматически с GitHub")
                 bundle_info.set(f"Серверный выпуск {PUBLISHED_SERVER_VERSION}: скачивание, проверка SHA-256 и структуры до SSH-передачи.")
-            elif bundle.get() and pinned_nearby and Path(bundle.get()).resolve() == suggested[0].resolve():
+            elif bundle.get() and pinned_nearby and Path(bundle.get()).resolve() == cast(tuple[Path, str], suggested)[0].resolve():
                 displayed_bundle.set(bundle.get())
                 bundle_info.set("Проверенный пакет рядом с приложением · SHA-256 закреплён в Connect")
             elif bundle.get():
@@ -1287,7 +1293,7 @@ class Launcher:
             journal_detail = ("\n\nЖурналы: " + ", ".join(units) + ". "
                               "Разрешение ограничено этими службами в отдельном broker.") if units else ""
             local_pinned = (selected is not None and pinned_nearby and
-                            Path(selected).resolve() == suggested[0])
+                            Path(selected).resolve() == cast(tuple[Path, str], suggested)[0])
             if selected is None:
                 source_detail = "Скачать закреплённый выпуск с GitHub и установить его на новый сервер Linux от имени root?"
             elif local_pinned:
@@ -1303,7 +1309,7 @@ class Launcher:
             ):
                 return
             self.installing = True
-            self.install_start_button.configure(state="disabled")
+            cast(ttk.Button, self.install_start_button).configure(state="disabled")
             self.install_button.configure(state="disabled")
             self.feature_button.configure(state="disabled")
             self.update_button.configure(state="disabled")
@@ -1335,7 +1341,7 @@ class Launcher:
         if self.installing:
             messagebox.showinfo(
                 "Установка SovaGrid", "Дождитесь результата. Прерывание может оставить сервер частично настроенным.",
-                parent=self.install_window,
+                parent=cast(tk.Misc, self.install_window),
             )
             return
         if self.install_window is not None:
@@ -1456,7 +1462,7 @@ class Launcher:
                 messagebox.showerror("Функции SovaGrid", "Выберите хотя бы одну функцию.", parent=window)
                 return
             self.installing = True
-            self.feature_start_button.configure(state="disabled")
+            cast(ttk.Button, self.feature_start_button).configure(state="disabled")
             self.feature_button.configure(state="disabled")
             self.install_button.configure(state="disabled")
             self.update_button.configure(state="disabled")
@@ -1485,7 +1491,7 @@ class Launcher:
         if self.installing:
             messagebox.showinfo(
                 "Функции SovaGrid", "Дождитесь результата. Прерывание может оставить настройку незавершённой.",
-                parent=self.feature_window,
+                parent=cast(tk.Misc, self.feature_window),
             )
             return
         if self.feature_window is not None:
@@ -1546,7 +1552,7 @@ class Launcher:
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 12))
         suggested = nearby_server_bundle()
         pinned_nearby = suggested is not None and suggested[1] == PUBLISHED_SERVER_SOURCE_SHA256
-        bundle = tk.StringVar(value=str(suggested[0]) if pinned_nearby else "")
+        bundle = tk.StringVar(value=str(cast(tuple[Path, str], suggested)[0]) if pinned_nearby else "")
         source_mode = tk.StringVar(value="local" if pinned_nearby else "release")
         displayed_bundle = tk.StringVar()
         ttk.Entry(body, textvariable=displayed_bundle, width=53, state="readonly").grid(
@@ -1567,7 +1573,7 @@ class Launcher:
             if source_mode.get() == "release":
                 displayed_bundle.set(f"Скачать проверенный выпуск {PUBLISHED_SERVER_VERSION} с GitHub")
                 detail.set("Connect сохранит пакет в закрытом каталоге и сверит закреплённый SHA-256 перед SSH-передачей.")
-            elif bundle.get() and pinned_nearby and Path(bundle.get()).resolve() == suggested[0]:
+            elif bundle.get() and pinned_nearby and Path(bundle.get()).resolve() == cast(tuple[Path, str], suggested)[0]:
                 displayed_bundle.set(bundle.get())
                 detail.set("Проверенный пакет рядом с приложением · SHA-256 закреплён в Connect")
             elif bundle.get():
@@ -1634,14 +1640,14 @@ class Launcher:
                 if button is not None:
                     button.configure(state="disabled")
             self.installing = True
-            self.update_start_button.configure(state="disabled")
+            cast(ttk.Button, self.update_start_button).configure(state="disabled")
             self.install_button.configure(state="disabled")
             self.feature_button.configure(state="disabled")
             self.update_button.configure(state="disabled")
             self.connect_button.configure(state="disabled")
             for control in self.update_source_controls:
                 control.configure(state="disabled")
-            self.update_status.set("Проверка пакета и сервера без изменений…")
+            cast(tk.StringVar, self.update_status).set("Проверка пакета и сервера без изменений…")
             manager = ServerInstaller(options, progress=lambda line: self.events.put(("update_progress", line)))
             self.update_manager = manager
 
@@ -1651,7 +1657,7 @@ class Launcher:
                         progress=lambda line: self.events.put(("update_progress", line)),
                     ) if selected is None else Path(selected))
                     expected = (PUBLISHED_SERVER_SOURCE_SHA256 if selected is None or
-                                (pinned_nearby and source.resolve() == suggested[0].resolve()) else None)
+                                (pinned_nearby and source.resolve() == cast(tuple[Path, str], suggested)[0].resolve()) else None)
                     preview = manager.preview_update(source, expected_sha256=expected)
                     self.events.put(("update_preview", (manager, source, preview)))
                 except Exception as exc:
@@ -1683,8 +1689,8 @@ class Launcher:
             ):
                 return
             self.installing = True
-            self.update_apply_button.configure(state="disabled")
-            self.update_start_button.configure(state="disabled")
+            cast(ttk.Button, self.update_apply_button).configure(state="disabled")
+            cast(ttk.Button, self.update_start_button).configure(state="disabled")
             for button in (self.update_auto_button, self.update_server_auto_button,
                            self.update_server_status_button, self.update_server_disarm_button):
                 if button is not None:
@@ -1695,7 +1701,7 @@ class Launcher:
             self.connect_button.configure(state="disabled")
             for control in self.update_source_controls:
                 control.configure(state="disabled")
-            self.update_status.set("Повторная проверка SHA-256 и версии на сервере…")
+            cast(tk.StringVar, self.update_status).set("Повторная проверка SHA-256 и версии на сервере…")
             manager = ServerInstaller(options, progress=lambda line: self.events.put(("update_progress", line)))
             self.update_manager = manager
 
@@ -1726,7 +1732,7 @@ class Launcher:
         server_buttons = ttk.Frame(server_controls)
         server_buttons.pack(anchor="w")
 
-        def start_server_action(action, success_event: str, message: str) -> None:
+        def start_server_action(action: Callable[[ServerInstaller], object], success_event: str, message: str) -> None:
             if self.installing:
                 return
             self.installing = True
@@ -1737,7 +1743,7 @@ class Launcher:
                            self.connect_button):
                 if button is not None:
                     button.configure(state="disabled")
-            self.update_status.set(message)
+            cast(tk.StringVar, self.update_status).set(message)
             manager = ServerInstaller(options)
             self.update_manager = manager
 
@@ -1800,7 +1806,7 @@ class Launcher:
     def close_update(self) -> None:
         if self.installing:
             messagebox.showinfo(
-                "Обновление SovaGrid", "Дождитесь результата текущего действия.", parent=self.update_window,
+                "Обновление SovaGrid", "Дождитесь результата текущего действия.", parent=cast(tk.Misc, self.update_window),
             )
             return
         if self.update_window is not None:
@@ -1922,21 +1928,21 @@ class Launcher:
     def on_close(self) -> None:
         if getattr(self, "restore_window", None) is not None:
             self.closing = True
-            self.restore_window.close()
+            cast(PortableRestoreDialog, self.restore_window).close()
             return
         if getattr(self, "host_backup_window", None) is not None:
-            if self.host_backup_window.busy:
-                self.host_backup_window.close()
+            if cast(HostBackupDialog, self.host_backup_window).busy:
+                cast(HostBackupDialog, self.host_backup_window).close()
                 return
             self.closing = True
-            self.host_backup_window.close()
+            cast(HostBackupDialog, self.host_backup_window).close()
             return
         if getattr(self, "hub_backup_window", None) is not None:
-            if self.hub_backup_window.busy:
-                self.hub_backup_window.close()
+            if cast(HubBackupDialog, self.hub_backup_window).busy:
+                cast(HubBackupDialog, self.hub_backup_window).close()
                 return
             self.closing = True
-            self.hub_backup_window.close()
+            cast(HubBackupDialog, self.hub_backup_window).close()
             return
         for name in ("routing_window", "amnezia_window"):
             vpn_window = getattr(self, name, None)
@@ -1948,65 +1954,65 @@ class Launcher:
                 vpn_window.close()
                 return
         if getattr(self, "service_setup_window", None) is not None:
-            if self.service_setup_window.busy:
-                self.service_setup_window.close()
+            if cast(ServiceSetupDialog, self.service_setup_window).busy:
+                cast(ServiceSetupDialog, self.service_setup_window).close()
                 return
             self.closing = True
-            self.service_setup_window.close()
+            cast(ServiceSetupDialog, self.service_setup_window).close()
             return
         if getattr(self, "container_action_setup_window", None) is not None:
-            if self.container_action_setup_window.busy:
-                self.container_action_setup_window.close()
+            if cast(ContainerActionSetupDialog, self.container_action_setup_window).busy:
+                cast(ContainerActionSetupDialog, self.container_action_setup_window).close()
                 return
             self.closing = True
-            self.container_action_setup_window.close()
+            cast(ContainerActionSetupDialog, self.container_action_setup_window).close()
             return
         if getattr(self, "release_feed_window", None) is not None:
-            if self.release_feed_window.busy:
-                self.release_feed_window.close()
+            if cast(ReleaseFeedDialog, self.release_feed_window).busy:
+                cast(ReleaseFeedDialog, self.release_feed_window).close()
                 return
             self.closing = True
-            self.release_feed_window.close()
+            cast(ReleaseFeedDialog, self.release_feed_window).close()
             return
         if getattr(self, "local_commands_window", None) is not None:
-            if self.local_commands_window.busy:
-                self.local_commands_window.close()
+            if cast(LocalCommandsDialog, self.local_commands_window).busy:
+                cast(LocalCommandsDialog, self.local_commands_window).close()
                 return
             self.closing = True
-            self.local_commands_window.close()
+            cast(LocalCommandsDialog, self.local_commands_window).close()
             return
         if getattr(self, "local_operations_window", None) is not None:
-            if self.local_operations_window.busy:
-                self.local_operations_window.close()
+            if cast(LocalOperationsDialog, self.local_operations_window).busy:
+                cast(LocalOperationsDialog, self.local_operations_window).close()
                 return
             self.closing = True
-            self.local_operations_window.close()
+            cast(LocalOperationsDialog, self.local_operations_window).close()
             return
         if getattr(self, "local_container_inventory_window", None) is not None:
-            if self.local_container_inventory_window.busy:
-                self.local_container_inventory_window.close()
+            if cast(LocalContainerInventoryDialog, self.local_container_inventory_window).busy:
+                cast(LocalContainerInventoryDialog, self.local_container_inventory_window).close()
                 return
             self.closing = True
-            self.local_container_inventory_window.close()
+            cast(LocalContainerInventoryDialog, self.local_container_inventory_window).close()
             return
         if getattr(self, "hub_only_update_window", None) is not None:
-            if self.hub_only_update_window.busy:
-                self.hub_only_update_window.close()
+            if cast(HubOnlyUpdateDialog, self.hub_only_update_window).busy:
+                cast(HubOnlyUpdateDialog, self.hub_only_update_window).close()
                 return
             self.closing = True
-            self.hub_only_update_window.close()
+            cast(HubOnlyUpdateDialog, self.hub_only_update_window).close()
             return
         if getattr(self, "promotion_window", None) is not None:
-            if self.promotion_window.busy:
-                self.promotion_window.close()
+            if cast(PromotionDialog, self.promotion_window).busy:
+                cast(PromotionDialog, self.promotion_window).close()
                 return
             self.closing = True
-            self.promotion_window.close()
+            cast(PromotionDialog, self.promotion_window).close()
             return
         if getattr(self, "remote_features_window", None) is not None:
             self.closing = True
             self.status.set("Останавливаем настройку удалённого Agent перед выходом…")
-            self.remote_features_window.close()
+            cast(RemoteFeaturesDialog, self.remote_features_window).close()
             return
         if self.public_web_window is not None:
             self.closing = True
@@ -2046,13 +2052,14 @@ class Launcher:
             if event in ("connected", "error", "server_status"):
                 self.connecting = False
             if event == "connected" and not self.closing:
-                tunnel, broker = payload
+                tunnel, broker = cast(tuple[Tunnel, Optional[LoopbackGrantBroker]], payload)
                 if tunnel is not self.tunnel or not tunnel.alive:
-                    broker and broker.close()
+                    if broker is not None:
+                        broker.close()
                     continue
                 self.grant_broker = broker
                 self.status.set(
-                    f"Подключено: {self.tunnel.url}" +
+                    f"Подключено: {tunnel.url}" +
                     (" · вход по SSH готов" if broker else " · используйте местный аккаунт Hub")
                 )
                 self.install_button.configure(state="disabled")
@@ -2065,7 +2072,7 @@ class Launcher:
                 self.remote_features_button.configure(state="normal")
                 self.open_browser()
             elif event == "server_status" and not self.closing:
-                tunnel, server_status = payload
+                tunnel, server_status = cast(tuple[Tunnel, ServerStatus], payload)
                 if tunnel is not self.tunnel:
                     continue
                 assert isinstance(server_status, ServerStatus)
@@ -2084,7 +2091,7 @@ class Launcher:
                         "«Нет», затем «Восстановить из копии…» в основном окне.",
                         parent=self.root,
                     ):
-                        self._auto_install_and_connect(tunnel, nearby[0] if approved else None)
+                        self._auto_install_and_connect(tunnel, cast(tuple[Path, str], nearby)[0] if approved else None)
                         continue
                 elif server_status.kind == "agent_only":
                     if _APPROVED_PROMOTION_BUNDLE_SHA256 is not None:
@@ -2131,7 +2138,7 @@ class Launcher:
             elif event == "auto_update_result":
                 self._auto_update_inflight = False
                 self._end_update_work()
-                outcome, detail = payload
+                outcome, detail = cast(tuple[str, str], payload)
                 if outcome == "applied":
                     self.status.set("Одобренное обновление установлено; Hub и Agent проверены")
                 elif outcome == "needs_review":
@@ -2139,7 +2146,7 @@ class Launcher:
                 elif outcome == "deferred":
                     self.status.set("Автообновление отложено; Connect проверит сервер позже")
             elif event == "initial_password":
-                tunnel, password = payload
+                tunnel, password = cast(tuple[Tunnel, str], payload)
                 if tunnel is self.tunnel and tunnel.alive and not self.closing:
                     self.fetching_password = False
                     self._initial_secret = password
@@ -2148,7 +2155,7 @@ class Launcher:
                     self.get_password_button.configure(state="normal")
                     self.status.set("Начальный пароль получен. Нажмите «Копировать» для входа в панель.")
             elif event == "initial_password_error":
-                tunnel, error = payload
+                tunnel, error = cast(tuple[Tunnel, Exception], payload)
                 if tunnel is self.tunnel and not self.closing:
                     self.fetching_password = False
                     self.get_password_button.configure(state="normal" if tunnel.alive else "disabled")
@@ -2173,16 +2180,16 @@ class Launcher:
                 if event == "install_done":
                     if self.install_status is not None:
                         self.install_status.set("Установка завершена. Теперь нажмите «Подключиться».")
-                    messagebox.showinfo("Установка SovaGrid", "SovaGrid установлен. Теперь подключитесь к панели.", parent=self.install_window)
+                    messagebox.showinfo("Установка SovaGrid", "SovaGrid установлен. Теперь подключитесь к панели.", parent=cast(tk.Misc, self.install_window))
                 else:
                     if self.install_status is not None:
                         self.install_status.set("Установка не завершена")
-                    messagebox.showerror("Установка SovaGrid", str(payload), parent=self.install_window)
+                    messagebox.showerror("Установка SovaGrid", str(payload), parent=cast(tk.Misc, self.install_window))
             elif event == "feature_progress":
                 if self.feature_status is not None:
                     self.feature_status.set(str(payload))
             elif event == "feature_preflight":
-                manager, selected, state = payload
+                manager, selected, state = cast(tuple[ServerInstaller, InstallFeatures, FeatureState], payload)
                 if manager is self.feature_manager and self.feature_window is not None:
                     active = ", ".join(name for value, name in (
                         (state.wireguard, "WireGuard"), (state.terminal, "терминал"),
@@ -2196,7 +2203,7 @@ class Launcher:
                     current_units = ", ".join(state.journal_units) if state.journal_units else "нет"
                     container_state = ("включён" if state.containers else
                                        "настроен, но не работает" if state.containers_configured else "выключен")
-                    self.feature_status.set(
+                    cast(tk.StringVar, self.feature_status).set(
                         f"Сервер проверен. Уже включены: {active}. Журнальные службы: {current_units}. "
                         f"Просмотр контейнеров: {container_state}."
                     )
@@ -2206,24 +2213,24 @@ class Launcher:
                             "Функции SovaGrid",
                             "Активный исходный код сервера ещё не поддерживает защищённый просмотр журналов. "
                             "Подготовка пакета обновления не включает его в работу; сначала нужна установка "
-                            "новой версии серверных компонентов.", parent=self.feature_window,
+                            "новой версии серверных компонентов.", parent=cast(tk.Misc, self.feature_window),
                         )
                     elif (selected.containers or selected.containers_disable) and not state.containers_supported:
                         self._end_feature_work()
                         messagebox.showerror(
                             "Функции SovaGrid",
                             "Установленные исходники сервера ещё не поддерживают просмотр контейнеров. "
-                            "Сначала установите новую версию серверных компонентов.", parent=self.feature_window,
+                            "Сначала установите новую версию серверных компонентов.", parent=cast(tk.Misc, self.feature_window),
                         )
                     elif (selected.containers or selected.containers_disable) and not state.cas_sha256:
                         self._end_feature_work()
                         messagebox.showerror(
                             "Функции SovaGrid", "Не удалось подтвердить состояние исходников. Повторите проверку.",
-                            parent=self.feature_window,
+                            parent=cast(tk.Misc, self.feature_window),
                         )
                     elif state.covers(selected):
                         self._end_feature_work()
-                        messagebox.showinfo("Функции SovaGrid", "Выбранные функции уже включены; сервер не изменён.", parent=self.feature_window)
+                        messagebox.showinfo("Функции SovaGrid", "Выбранные функции уже включены; сервер не изменён.", parent=cast(tk.Misc, self.feature_window))
                     else:
                         wanted = ", ".join(name for value, name in (
                             (selected.wireguard, "WireGuard"), (selected.terminal, "терминал"),
@@ -2252,7 +2259,7 @@ class Launcher:
                             f"Уже включены: {active}. Применить: {wanted}?\n\n"
                             "run.sh пересоберёт Hub/Web и перезапустит Agent; текущие сеансы могут прерваться."
                             + journal_detail + container_detail,
-                            parent=self.feature_window,
+                            parent=cast(tk.Misc, self.feature_window),
                         )
                         if confirmed:
                             def worker() -> None:
@@ -2264,22 +2271,22 @@ class Launcher:
                             threading.Thread(target=worker, daemon=True).start()
                         else:
                             self._end_feature_work()
-                            self.feature_status.set("Изменения отменены")
+                            cast(tk.StringVar, self.feature_status).set("Изменения отменены")
             elif event == "feature_done":
                 self._end_feature_work()
                 if self.feature_status is not None:
                     self.feature_status.set("Настройка функций завершена; проверьте состояние в панели")
-                messagebox.showinfo("Функции SovaGrid", "Настройка завершена. Обновите или откройте панель снова.", parent=self.feature_window)
+                messagebox.showinfo("Функции SovaGrid", "Настройка завершена. Обновите или откройте панель снова.", parent=cast(tk.Misc, self.feature_window))
             elif event == "feature_error":
                 self._end_feature_work()
                 if self.feature_status is not None:
                     self.feature_status.set("Настройка не завершена")
-                messagebox.showerror("Функции SovaGrid", str(payload), parent=self.feature_window)
+                messagebox.showerror("Функции SovaGrid", str(payload), parent=cast(tk.Misc, self.feature_window))
             elif event == "update_progress":
                 if self.update_status is not None:
                     self.update_status.set(str(payload))
             elif event == "update_preview":
-                manager, source, preview = payload
+                manager, source, preview = cast(tuple[ServerInstaller, Path, UpdatePreview], payload)
                 if manager is self.update_manager and self.update_window is not None:
                     self.update_preview = preview
                     self.update_source_path = source.resolve()
@@ -2306,7 +2313,7 @@ class Launcher:
                         "Передать и проверить этот пакет на сервере? Работающие службы и активные исходники "
                         "не изменятся. Commit ID показывают состав пакета, но не доказывают, что он новее. "
                         "Проверьте, что пакет получен из доверенного источника.",
-                        parent=self.update_window,
+                        parent=cast(tk.Misc, self.update_window),
                     )
                     if confirmed:
                         def worker() -> None:
@@ -2318,10 +2325,10 @@ class Launcher:
                         threading.Thread(target=worker, daemon=True).start()
                     else:
                         self._end_update_work()
-                        self.update_status.set("Передача отменена; сервер не изменён")
+                        cast(tk.StringVar, self.update_status).set("Передача отменена; сервер не изменён")
             elif event == "update_done":
                 self._end_update_work()
-                self.update_prepared = payload
+                self.update_prepared = cast(PreparedUpdate, payload)
                 if self.update_apply_button is not None:
                     self.update_apply_button.configure(state="normal")
                 if self.update_auto_button is not None:
@@ -2332,10 +2339,10 @@ class Launcher:
                     self.update_status.set("Пакет проверен и готов. Для установки нажмите «Применить обновление».")
                 messagebox.showinfo(
                     "Обновление SovaGrid",
-                    "Пакет уже был подготовлен." if payload.already_prepared else
+                    "Пакет уже был подготовлен." if cast(PreparedUpdate, payload).already_prepared else
                     "Пакет подготовлен и проверен на сервере. Действующая версия продолжает работать. "
                     "Для установки нажмите «Применить обновление».",
-                    parent=self.update_window,
+                    parent=cast(tk.Misc, self.update_window),
                 )
             elif event == "update_applied":
                 self._end_update_work()
@@ -2350,7 +2357,7 @@ class Launcher:
                 if self.update_status is not None:
                     self.update_status.set("Обновление завершено; Hub, веб-панель и Agent отвечают")
                 messagebox.showinfo("Обновление SovaGrid", "Новая версия установлена и прошла проверки.",
-                                    parent=self.update_window)
+                                    parent=cast(tk.Misc, self.update_window))
             elif event == "update_error":
                 self._end_update_work()
                 self.update_prepared = None
@@ -2362,7 +2369,7 @@ class Launcher:
                     self.update_server_auto_button.configure(state="disabled")
                 if self.update_status is not None:
                     self.update_status.set("Обновление не завершено; прочитайте сообщение и проверьте сервер")
-                messagebox.showerror("Обновление SovaGrid", str(payload), parent=self.update_window)
+                messagebox.showerror("Обновление SovaGrid", str(payload), parent=cast(tk.Misc, self.update_window))
             elif event == "server_timer_armed":
                 self._end_update_work()
                 self._restore_update_dialog_controls()
@@ -2387,14 +2394,15 @@ class Launcher:
                      "чтобы увидеть его. " if already_armed else
                      "Сервер сам попробует применить этот пакет при простое. Разрешение действует "
                      "до 14 дней. ") + "Другие пакеты не скачиваются." + local_warning,
-                    parent=self.update_window,
+                    parent=cast(tk.Misc, self.update_window),
                 )
             elif event == "server_timer_status":
+                timer_status = cast(ServerTimerStatus, payload)
                 self._end_update_work()
                 self._restore_update_dialog_controls()
-                if payload.armed:
-                    expiry = time.strftime("%d.%m.%Y %H:%M", time.localtime(payload.expires_at))
-                    summary = f"На сервере разрешён пакет {payload.archive_sha256[:16]}… до {expiry}."
+                if timer_status.armed:
+                    expiry = time.strftime("%d.%m.%Y %H:%M", time.localtime(cast(int, timer_status.expires_at)))
+                    summary = f"На сервере разрешён пакет {cast(str, timer_status.archive_sha256)[:16]}… до {expiry}."
                 else:
                     summary = "На сервере нет разрешённого пакета."
                 state_labels = {
@@ -2402,25 +2410,25 @@ class Launcher:
                     "deferred_busy": "Отложено: сервер занят", "applied": "Применено",
                     "expired": "Срок разрешения истёк", "needs_attention": "Нужна проверка ошибки",
                 }
-                if payload.last_state is not None:
-                    summary += " Последний результат: " + state_labels[payload.last_state] + "."
+                if timer_status.last_state is not None:
+                    summary += " Последний результат: " + state_labels[timer_status.last_state] + "."
                 if self.update_status is not None:
                     self.update_status.set(summary)
-                messagebox.showinfo("Автообновление на сервере", summary, parent=self.update_window)
+                messagebox.showinfo("Автообновление на сервере", summary, parent=cast(tk.Misc, self.update_window))
             elif event == "server_timer_disarmed":
                 self._end_update_work()
                 self._restore_update_dialog_controls()
                 if self.update_status is not None:
                     self.update_status.set("Разрешение на автообновление снято на выбранном сервере")
                 messagebox.showinfo("Автообновление на сервере", "Разрешение снято.",
-                                    parent=self.update_window)
+                                    parent=cast(tk.Misc, self.update_window))
             elif event == "server_timer_error":
                 self._end_update_work()
                 self._restore_update_dialog_controls()
                 if self.update_status is not None:
                     self.update_status.set("Действие с серверным таймером не подтверждено")
                 messagebox.showerror("Автообновление на сервере", str(payload),
-                                     parent=self.update_window)
+                                     parent=cast(tk.Misc, self.update_window))
             if (self.closing and self.enrollment_window is None and self.public_web_window is None
                     and getattr(self, "remote_features_window", None) is None
                     and getattr(self, "hub_only_update_window", None) is None
@@ -2440,7 +2448,7 @@ class Launcher:
                 return
         if self.tunnel is not None and not self.connecting and not self.tunnel.alive:
             if getattr(self, "remote_features_window", None) is not None:
-                self.remote_features_window.close()
+                cast(RemoteFeaturesDialog, self.remote_features_window).close()
                 self.status.set("SSH-соединение завершилось. Проверяем завершение мастера функций…")
                 self.root.after(100, self.pump)
                 return

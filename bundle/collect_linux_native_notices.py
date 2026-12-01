@@ -13,6 +13,7 @@ rewrite RPATH, in which case hashes differ but the build ID remains the same.
 from __future__ import annotations
 
 import argparse
+from typing import TypedDict
 import hashlib
 import json
 import re
@@ -26,6 +27,26 @@ from pathlib import Path
 LIBRARY_RE = re.compile(r"^lib[^/]+\.so(?:\.[0-9.]+)?$")
 COMMON_LICENSE_RE = re.compile(r"/usr/share/common-licenses/([A-Za-z0-9.+_-]+)")
 LDCONFIG_RE = re.compile(r"^\s*(\S+)\s+\(([^)]+)\)\s+=>\s+(\S+)")
+
+
+class LibraryNotice(TypedDict):
+    name: str
+    bundle_sha256: str
+    host_sha256: str
+    match_method: str
+    elf_build_id: str | None
+    host_path: str
+    bundle_copies: list[str]
+
+
+class _PackageLibraries(TypedDict):
+    version: str
+    libraries: list[LibraryNotice]
+
+
+class PackageNotice(_PackageLibraries, total=False):
+    copyright: str
+    copyright_sha256: str
 
 
 def referenced_common_licenses(text: str) -> set[str]:
@@ -151,7 +172,7 @@ def main() -> int:
         parser.error(f"no shared libraries found in {dist}")
 
     index = ldconfig_index()
-    packages: dict[str, dict] = {}
+    packages: dict[str, PackageNotice] = {}
     problems = []
     for name, copies in library_paths.items():
         try:

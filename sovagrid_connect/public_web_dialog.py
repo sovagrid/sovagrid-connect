@@ -169,9 +169,7 @@ class PublicWebDialog:
         self.busy = True
         self.generation += 1
         generation = self.generation
-        if self.progress_binding is None:
-            raise PublicWebError("INVALID_REQUEST")
-        self.progress_binding["generation"] = generation
+        cast(dict[str, int], self.progress_binding)["generation"] = generation
         self._controls()
         def worker() -> None:
             try:
@@ -195,9 +193,7 @@ class PublicWebDialog:
         self.state_label.set("Проверяем сохранённые настройки…")
         self._show("")
         self.status.set("Подключаемся по SSH. Ответьте на запросы доступа в отдельных окнах…")
-        rpc, generation = self.rpc, self.generation + 1
-        if rpc is None:
-            raise PublicWebError("INVALID_REQUEST")
+        rpc, generation = cast(PublicWebRPC, self.rpc), self.generation + 1
         def run() -> object:
             state = rpc.status()
             if config is None:
@@ -236,9 +232,7 @@ class PublicWebDialog:
     def apply(self) -> None:
         if self.busy or self.closed or self.close_requested or self.preview is None:
             return
-        preview, rpc, generation = self.preview, self.rpc, self.generation
-        if rpc is None:
-            return
+        preview, rpc, generation = self.preview, cast(PublicWebRPC, self.rpc), self.generation
         try:
             if self._config() != validate_config(preview["config"]):
                 self._edited()
@@ -271,9 +265,7 @@ class PublicWebDialog:
         if (self.busy or self.closed or self.close_requested or self.current is None
                 or not self.current["enabled"]):
             return
-        current, rpc, generation = self.current, self.rpc, self.generation
-        if rpc is None:
-            return
+        current, rpc, generation = self.current, cast(PublicWebRPC, self.rpc), self.generation
         if not messagebox.askyesno("Отключить публичный HTTPS",
                 f"Отключить публичный адрес {public_url(validate_config(current['config'], allow_staging=True))}?\n\n"
                 "Панель по этой ссылке перестанет открываться. Вход через существующее SSH-подключение останется доступен.",

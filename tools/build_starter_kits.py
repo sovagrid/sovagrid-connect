@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 import sys
 import tarfile
 import zipfile
+from typing import IO, cast
 
 
 KITS = (
@@ -45,8 +46,12 @@ def _published_bundle_pin(package: Path) -> str:
     module = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
     found: list[str] = []
     for node in module.body:
-        targets = node.targets if isinstance(node, ast.Assign) else (
-            [node.target] if isinstance(node, ast.AnnAssign) else [])
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
         if not any(isinstance(target, ast.Name) and
                    target.id == "PUBLISHED_SERVER_SOURCE_SHA256" for target in targets):
             continue
@@ -54,7 +59,7 @@ def _published_bundle_pin(package: Path) -> str:
                 not isinstance(node.value, ast.Constant) or
                 not _valid_pin(node.value.value)):
             raise RuntimeError("Connect downloader has an invalid release pin")
-        found.append(node.value.value)
+        found.append(cast(str, node.value.value))
     if len(found) != 1:
         raise RuntimeError("Connect downloader must define one literal release pin")
     if sum(isinstance(node, ast.Name) and
@@ -103,8 +108,12 @@ def approved_release_pins(*, source_root: Path | None = None) -> dict[str, str]:
              "_APPROVED_LOCAL_OPERATIONS_MANIFEST_SHA256"}
     pins: dict[str, str] = {}
     for node in module.body:
-        targets = node.targets if isinstance(node, ast.Assign) else (
-            [node.target] if isinstance(node, ast.AnnAssign) else [])
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
         for target in targets:
             if isinstance(target, ast.Name) and target.id in names:
                 if target.id in pins or len(targets) != 1:
@@ -118,7 +127,7 @@ def approved_release_pins(*, source_root: Path | None = None) -> dict[str, str]:
                         published_pin = _published_bundle_pin(package)
                     pins[target.id] = published_pin
                 elif isinstance(node.value, ast.Constant) and _valid_pin(node.value.value):
-                    pins[target.id] = node.value.value
+                    pins[target.id] = cast(str, node.value.value)
                 else:
                     raise RuntimeError("Connect GUI has an invalid release pin")
     if set(pins) != names:
@@ -229,7 +238,7 @@ def main() -> None:
         raise RuntimeError("Unexpectedly small server bundle")
     bundle_hash = sha256(server_bundle)
     with tarfile.open(server_bundle, "r:gz") as archive:
-        manifest_hash = hashlib.sha256(archive.extractfile("sovagrid-bundle.json").read()).hexdigest()
+        manifest_hash = hashlib.sha256(cast(IO[bytes], archive.extractfile("sovagrid-bundle.json")).read()).hexdigest()
     pins = approved_release_pins()
     if (any(pins[name] != bundle_hash for name in
             ("_APPROVED_SERVER_SOURCE_SHA256", "_APPROVED_PROMOTION_BUNDLE_SHA256",

@@ -40,6 +40,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Verify OpenSSH is installed
         run: python -c "import shutil; assert shutil.which('ssh') and shutil.which('ssh-keygen'), 'OpenSSH Client is required for these tests'"
+      - name: Install pinned Python quality tools
+        if: runner.os == 'Linux' && matrix.python-version == '3.13'
+        run: python -m pip install -r requirements-quality.txt
+      - name: Check production, bundle and embedded SSH Python
+        if: runner.os == 'Linux' && matrix.python-version == '3.13'
+        run: python tools/check_python_quality.py
       - name: Test connector and OpenSSH configuration
         run: python -m unittest discover -s tests -v
       - name: Verify Hub-only SSH stage and digest guard on disposable Ubuntu

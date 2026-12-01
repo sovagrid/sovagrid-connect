@@ -15,8 +15,8 @@ from typing import TypeVar
 
 from .agent_enrollment import source_bundle, _connection, EnrollmentError
 from .agent_rpc import AgentRPC, RPCError, Stage
-from .core import ConnectionOptions, Tunnel
-from .enrollment_api import EnrollmentAPIError
+from .core import ConnectionOptions
+from .enrollment_api import EnrollmentTunnel, EnrollmentAPIError
 from .enrollment_journal import EnrollmentJournalError
 from .enrollment_records import BundleReference, ConnectionRecord
 from .enrollment_types import AgentFeatures, HelperReply, PreflightReply, Registration, StageDescriptor
@@ -65,14 +65,13 @@ _PreparedT = TypeVar("_PreparedT")
 
 
 def _prepared(value: _PreparedT | None) -> _PreparedT:
-    if value is None:
-        raise FeatureError("Сначала проверьте SSH-сервер и текущие разрешения Agent.")
+    assert value is not None
     return value
 
 
 class RemoteAgentFeatures:
     def __init__(
-        self, tunnel: Tunnel, *, progress: Callable[[str], None] | None = None,
+        self, tunnel: EnrollmentTunnel, *, progress: Callable[[str], None] | None = None,
         api_factory: Callable[..., RemoteFeatureAPI] = RemoteFeatureAPI,
         rpc_factory: Callable[..., AgentRPC] = AgentRPC, journal: FeatureJournal | None = None,
     ) -> None:

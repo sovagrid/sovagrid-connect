@@ -7,7 +7,89 @@ only after comparing every imported Agent module with the approved bundle.
 Raw Docker inspect data never crosses the SSH connection.
 """
 
-SCRIPT = r'''
+SCRIPT = r'''from __future__ import annotations
+from typing import Protocol, TypedDict, cast
+
+class PolicyEntry(TypedDict):
+    name: str
+    image_id: str
+    actions: frozenset[str]
+
+class PolicyItem(TypedDict):
+    id: str
+    name: str
+    image_id: str
+    actions: list[str]
+
+class Candidate(TypedDict):
+    id: str
+    name: str
+    image_id: str
+    image: str
+    state: str
+
+class _ActionFields(TypedDict):
+    ok: bool
+    profile: str
+    state_revision: str
+    armed: bool
+    policy: list[PolicyItem] | None
+    policy_raw: str | None
+    transaction_pending: bool
+
+class ActionState(_ActionFields, total=False):
+    catalog: list[Candidate]
+    excluded: int
+    catalog_status: str
+    plan: object
+
+class Transaction(TypedDict):
+    version: int
+    token: str
+    previous: str | None
+    previous_dir: bool
+    target_sha: str
+
+class _ContainerInfo(TypedDict):
+    id: str
+    name: str
+    image: str
+
+class _EngineSnapshot(TypedDict):
+    engine: str
+    source_status: str
+    reason: str | None
+    truncated: bool
+    containers: list[_ContainerInfo]
+
+class ContainerSnapshot(TypedDict):
+    collected_at: int
+    engines: list[_EngineSnapshot]
+
+class _ContainerConfig(TypedDict):
+    Image: str
+
+class _ContainerDetail(TypedDict):
+    Config: _ContainerConfig
+
+class ContainerModule(Protocol):
+    def read_snapshot(self, path: pathlib.Path, *, owner_uid: int, group_gid: int, now: int) -> ContainerSnapshot | None: ...
+
+class Broker(Protocol):
+    CONFIG: pathlib.Path
+    LOCAL_CONFIG: pathlib.Path
+    MAX_POLICY_BYTES: int
+    MAX_CONTAINERS: int
+    SOCKETS: dict[str, pathlib.Path]
+    CONTAINER_ID: re.Pattern[str]
+    NAME: re.Pattern[str]
+    IMAGE_ID: re.Pattern[str]
+    def parse_policy(self, raw: bytes) -> dict[str, PolicyEntry]: ...
+    def read_policy(self, policy: pathlib.Path, enabled: pathlib.Path) -> dict[str, PolicyEntry]: ...
+    def _socket(self, path: pathlib.Path) -> None: ...
+    def _get(self, path: pathlib.Path, route: str, *, limit: int, timeout: float) -> object: ...
+    def _identity(self, value: object, ident: str, expected: PolicyEntry) -> str: ...
+
 import base64, fcntl, grp, hashlib, http.client, json, os, pathlib, re, stat, subprocess, sys, tempfile, time
 
 OPT = pathlib.Path('/opt')
@@ -29,27 +111,27 @@ SHA = re.compile(r'[0-9a-f]{64}\Z')
 TOKEN = re.compile(r'[0-9a-f]{32}\Z')
 LOCK = pathlib.Path('/run/sovagrid-container-action-setup.lock')
 
-def need(value, reason='INVALID_STATE'):
+def need(value: object, reason: str='INVALID_STATE') -> None:
     if not value:
         raise Refusal(reason)
 
 class Refusal(Exception):
     pass
 
-def unique(pairs):
+def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     value = {}
     for key, item in pairs:
         need(key not in value, 'INVALID_INPUT')
         value[key] = item
     return value
 
-def directory(path, exact=False):
+def directory(path: pathlib.Path, exact: bool=False) -> None:
     info = path.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0 and
          (stat.S_IMODE(info.st_mode) == 0o700 if exact else not info.st_mode & 0o022),
          'UNSAFE_PATH')
 
-def regular(path, modes, maximum):
+def regular(path: pathlib.Path, modes: set[int], maximum: int) -> bytes:
     info = path.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0 and
          info.st_nlink == 1 and stat.S_IMODE(info.st_mode) in modes and
@@ -65,10 +147,10 @@ def regular(path, modes, maximum):
     finally:
         os.close(fd)
 
-def check_root():
+def check_root() -> bool:
     return os.geteuid() == 0
 
-def source(expected, profile):
+def source(expected: str, profile: str) -> Broker:
     need(check_root() and SHA.fullmatch(expected) is not None and
          profile in CONFIGS, 'SOURCE_UNVERIFIED')
     for parent in (OPT, ROOT, ROOT / 'sovagrid-agent',
@@ -109,19 +191,19 @@ def source(expected, profile):
         module.__file__ = str(location)
         sys.modules[module_name] = module
         exec(compile(verified[name + '.py'], str(location), 'exec'), module.__dict__)
-    broker = sys.modules['sovagrid_agent.container_action_broker']
+    broker = cast(Broker, sys.modules['sovagrid_agent.container_action_broker'])
     need(broker.CONFIG == CONFIGS['default'] and
          broker.LOCAL_CONFIG == CONFIGS['local'] and
          broker.MAX_POLICY_BYTES == 8192 and broker.MAX_CONTAINERS == 16,
          'SOURCE_UNVERIFIED')
     return broker
 
-def private(path, maximum):
+def private(path: pathlib.Path, maximum: int) -> bytes | None:
     if not path.exists() and not path.is_symlink():
         return None
     return regular(path, {0o600}, maximum)
 
-def config_state(config, broker, profile):
+def config_state(config: pathlib.Path, broker: Broker, profile: str) -> ActionState:
     if config.exists() or config.is_symlink():
         directory(config, exact=True)
     policy = private(config / 'policy.json', broker.MAX_POLICY_BYTES)
@@ -129,7 +211,7 @@ def config_state(config, broker, profile):
     transaction = private(config / 'setup-transaction', 16384)
     if policy is not None:
         parsed = broker.parse_policy(policy)
-        entries = [{'id': ident, 'name': entry['name'],
+        entries: list[PolicyItem] | None = [{'id': ident, 'name': entry['name'],
                     'image_id': entry['image_id'], 'actions': sorted(entry['actions'])}
                    for ident, entry in sorted(parsed.items())]
     else:
@@ -146,7 +228,7 @@ def config_state(config, broker, profile):
             'policy_raw': base64.b64encode(policy).decode('ascii') if policy is not None else None,
             'transaction_pending': transaction is not None}
 
-def inventory(profile):
+def inventory(profile: str) -> dict[str, tuple[str, str]]:
     timer, path, group = INVENTORIES[profile]
     try:
         for verb in ('is-enabled', 'is-active'):
@@ -157,9 +239,9 @@ def inventory(profile):
         group_gid = grp.getgrnam(group).gr_gid
     except (OSError, subprocess.TimeoutExpired, KeyError) as exc:
         raise Refusal('INVENTORY_UNAVAILABLE') from exc
-    container_module = sys.modules['sovagrid_agent.containers']
+    container_module = cast(ContainerModule, sys.modules['sovagrid_agent.containers'])
     now = int(time.time())
-    snapshot = container_module.read_snapshot(path, owner_uid=0, group_gid=group_gid, now=now)
+    snapshot = cast(ContainerSnapshot, container_module.read_snapshot(path, owner_uid=0, group_gid=group_gid, now=now))
     need(isinstance(snapshot, dict) and 0 <= now - snapshot['collected_at'] <= 120,
          'INVENTORY_UNAVAILABLE')
     docker = snapshot['engines'][0]
@@ -168,15 +250,15 @@ def inventory(profile):
          'INVENTORY_UNAVAILABLE')
     return {item['id']: (item['name'], item['image']) for item in docker['containers']}
 
-def catalog(broker, profile):
+def catalog(broker: Broker, profile: str) -> tuple[list[Candidate], int]:
     snapshot = inventory(profile)
     path = broker.SOCKETS['docker']
     broker._socket(path)
-    listing = broker._get(path, '/containers/json?all=1', limit=262144, timeout=5)
+    listing = cast(list[object], broker._get(path, '/containers/json?all=1', limit=262144, timeout=5))
     need(isinstance(listing, list) and len(listing) <= 64, 'CATALOG_TOO_LARGE')
-    available = []
+    available: list[Candidate] = []
     excluded = 0
-    listed = {}
+    listed: dict[str, tuple[str, str]] = {}
     for summary in listing:
         if not isinstance(summary, dict):
             raise Refusal('INVENTORY_UNAVAILABLE')
@@ -188,7 +270,7 @@ def catalog(broker, profile):
         image_ref = summary.get('Image')
         need(isinstance(name, str) and isinstance(image_ref, str) and
              ident not in listed, 'INVENTORY_UNAVAILABLE')
-        listed[ident] = (name, image_ref)
+        listed[ident] = (cast(str, name), cast(str, image_ref))
     need(listed == snapshot, 'INVENTORY_UNAVAILABLE')
     for ident in listed:
         try:
@@ -203,9 +285,9 @@ def catalog(broker, profile):
                     not isinstance(image_id, str) or
                     broker.IMAGE_ID.fullmatch(image_id) is None):
                 raise PermissionError
-            entry = {'name': name, 'image_id': image_id, 'actions': frozenset(('status',))}
+            entry: PolicyEntry = {'name': name, 'image_id': image_id, 'actions': frozenset(('status',))}
             state = broker._identity(detail, ident, entry)
-            image = detail['Config']['Image']
+            image = cast(_ContainerDetail, detail)['Config']['Image']
             if (not 1 <= len(image) <= 160 or not image.isprintable() or
                     (name, image) != listed[ident]):
                 raise PermissionError
@@ -215,7 +297,7 @@ def catalog(broker, profile):
             excluded += 1
     return sorted(available, key=lambda item: (item['name'], item['id'])), excluded
 
-def selected(raw, broker, candidates):
+def selected(raw: bytes, broker: Broker, candidates: list[Candidate]) -> dict[str, PolicyEntry]:
     need(isinstance(raw, bytes) and 0 < len(raw) <= broker.MAX_POLICY_BYTES,
          'INVALID_POLICY')
     parsed = broker.parse_policy(raw)
@@ -226,14 +308,14 @@ def selected(raw, broker, candidates):
              candidate['image_id'] == entry['image_id'], 'IDENTITY_CHANGED')
     return parsed
 
-def fsync_dir(path):
+def fsync_dir(path: pathlib.Path) -> None:
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
 
-def atomic(path, raw):
+def atomic(path: pathlib.Path, raw: bytes) -> None:
     fd, name = tempfile.mkstemp(prefix='.sovagrid-', dir=path.parent)
     try:
         os.fchmod(fd, 0o600)
@@ -251,18 +333,18 @@ def atomic(path, raw):
         if os.path.exists(name):
             os.unlink(name)
 
-def remove(path):
+def remove(path: pathlib.Path) -> None:
     if path.exists() or path.is_symlink():
         path.unlink()
         fsync_dir(path.parent)
 
-def create_config(config):
+def create_config(config: pathlib.Path) -> None:
     config.mkdir(mode=0o700)
     os.chown(config, 0, 0)
     os.chmod(config, 0o700)
     fsync_dir(config.parent)
 
-def lock():
+def lock() -> int:
     fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     info = os.fstat(fd)
     need(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0 and
@@ -275,10 +357,10 @@ def lock():
         raise Refusal('SETUP_BUSY')
     return fd
 
-def read_transaction(config, token):
+def read_transaction(config: pathlib.Path, token: str) -> tuple[Transaction, bytes | None]:
     raw = private(config / 'setup-transaction', 16384)
     need(raw is not None, 'TRANSACTION_MISSING')
-    value = json.loads(raw, object_pairs_hook=unique)
+    value = json.loads(cast(bytes, raw), object_pairs_hook=unique)
     need(isinstance(value, dict) and set(value) ==
          {'version', 'token', 'previous', 'previous_dir', 'target_sha'} and
          type(value['version']) is int and value['version'] == 1 and
@@ -288,17 +370,17 @@ def read_transaction(config, token):
          'TRANSACTION_CHANGED')
     previous = base64.b64decode(value['previous'], validate=True) if value['previous'] is not None else None
     need(previous is None or len(previous) <= 8192, 'TRANSACTION_CHANGED')
-    return value, previous
+    return cast(Transaction, value), previous
 
-def pending_token(config):
+def pending_token(config: pathlib.Path) -> str:
     raw = private(config / 'setup-transaction', 16384)
     need(raw is not None, 'TRANSACTION_MISSING')
-    value = json.loads(raw, object_pairs_hook=unique)
+    value = json.loads(cast(bytes, raw), object_pairs_hook=unique)
     need(isinstance(value, dict) and isinstance(value.get('token'), str) and
          TOKEN.fullmatch(value['token']) is not None, 'TRANSACTION_CHANGED')
-    return value['token']
+    return cast(str, value['token'])
 
-def recover(config, broker, profile, token):
+def recover(config: pathlib.Path, broker: Broker, profile: str, token: str) -> ActionState:
     transaction, previous = read_transaction(config, token)
     current = config_state(config, broker, profile)
     actual = base64.b64decode(current['policy_raw']) if current['policy_raw'] is not None else None
@@ -321,7 +403,7 @@ def recover(config, broker, profile, token):
          'ROLLBACK_INCOMPLETE')
     return result
 
-def run(action, profile, expected_manifest, expected_revision, token, raw):
+def run(action: str, profile: str, expected_manifest: str, expected_revision: str, token: str, raw: bytes) -> ActionState:
     broker = source(expected_manifest, profile)
     config = CONFIGS[profile]
     if action == 'status':
@@ -363,7 +445,7 @@ def run(action, profile, expected_manifest, expected_revision, token, raw):
                     create_config(config)
                 directory(config, exact=True)
                 previous = base64.b64decode(before['policy_raw']) if before['policy_raw'] is not None else None
-                transaction = {'version': 1, 'token': token, 'previous_dir': existed,
+                transaction: Transaction = {'version': 1, 'token': token, 'previous_dir': existed,
                                'previous': base64.b64encode(previous).decode('ascii') if previous is not None else None,
                                'target_sha': hashlib.sha256(raw).hexdigest()}
                 atomic(config / 'setup-transaction',

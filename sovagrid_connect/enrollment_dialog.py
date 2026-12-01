@@ -370,9 +370,7 @@ class EnrollmentDialog:
                 or selected["request_id"] != self.controller.record["request_id"]):
             return
         controller = self.controller
-        record = controller.record
-        if record is None:
-            return
+        record = cast(EnrollmentRecord, controller.record)
         request_id = record["request_id"]
         if not messagebox.askyesno("Очистить незавершённую установку",
                 "Мастер проверит обе машины и удалит только принадлежащую ему незавершённую установку. "
@@ -397,8 +395,7 @@ class EnrollmentDialog:
 
     def _cleanup(self) -> None:
         self.cleanup_requested = False
-        if self.controller is not None:
-            self._start("cleanup", self.controller.cleanup)
+        self._start("cleanup", cast(AgentEnrollment, self.controller).cleanup)
 
     def close(self) -> None:
         if self.closed:

@@ -20,6 +20,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 import uuid
 
 from .enrollment_types import Registration
+from .ssh_route import ConnectionOptions
 
 MAX_RESPONSE = 4096
 
@@ -30,6 +31,13 @@ class HubTunnel(Protocol):
 
     @property
     def alive(self) -> bool: ...
+
+
+class EnrollmentTunnel(HubTunnel, Protocol):
+    """Hub connectivity plus the reviewed SSH route used for Agent enrollment."""
+
+    @property
+    def options(self) -> ConnectionOptions: ...
 
 
 class EnrollmentAPIError(RuntimeError):

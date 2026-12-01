@@ -45,8 +45,9 @@ _STAGE_SCRIPT = ("set -Eeuo pipefail\numask 077\n"
 
 # This read-only probe executes only the already installed promotion inspector.
 # It verifies the on-disk manifest digest independently and returns no secrets.
-_INSTALLED_SCRIPT = r'''
-import hashlib, json, os, pathlib, re, stat, subprocess
+_INSTALLED_SCRIPT = r'''from __future__ import annotations
+
+import hashlib, json, pathlib, re, stat, subprocess
 root = pathlib.Path('/opt/sovagrid-src')
 manifest = root / 'sovagrid-bundle.json'
 helper = root / 'sovagrid-blueprint/deploy/promote_agent_only.py'
@@ -82,7 +83,8 @@ print(json.dumps({'protocol': 1, 'manifest_sha256': digest, 'state': state,
 
 # Never import or run candidate Python for this check. It verifies the exact
 # archive, root-owned extraction, manifest hash map and every component Git ID.
-_VERIFY_CANDIDATE_SCRIPT = r'''
+_VERIFY_CANDIDATE_SCRIPT = r'''from __future__ import annotations
+
 import hashlib, json, os, pathlib, re, stat, sys
 expected, expected_manifest = sys.argv[1:]
 assert re.fullmatch('[0-9a-f]{64}', expected) and re.fullmatch('[0-9a-f]{64}', expected_manifest)
@@ -97,7 +99,7 @@ for name in ('bundle.tar.gz', '.ready'):
 assert (candidate / '.ready').read_text().strip() == expected
 archive = candidate / 'bundle.tar.gz'
 assert 0 < archive.stat().st_size <= 67108864
-def sha(path):
+def sha(path: pathlib.Path) -> str:
     digest = hashlib.sha256()
     with path.open('rb') as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b''):

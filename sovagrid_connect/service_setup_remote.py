@@ -2,35 +2,36 @@
 # Copyright (C) 2026 Jigokuraku01
 """Read-only proof of the exact installed service setup code before root use."""
 
-SCRIPT = r'''
+SCRIPT = r'''from __future__ import annotations
+
 import hashlib, json, os, pathlib, re, stat, sys
 
 ROOT = pathlib.Path('/opt/sovagrid-src')
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 FILES = ('__init__.py', 'service_setup.py', 'service_broker.py', 'service_control.py')
 
-def need(condition):
+def need(condition: object) -> None:
     if not condition:
         raise ValueError('SOURCE_UNVERIFIED')
 
-def unique(pairs):
+def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = {}
     for key, value in pairs:
         need(key not in result)
         result[key] = value
     return result
 
-def directory(path):
+def directory(path: pathlib.Path) -> None:
     info = path.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
 
-def regular(path, modes, maximum):
+def regular(path: pathlib.Path, modes: set[int], maximum: int) -> bytes:
     info = path.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
          stat.S_IMODE(info.st_mode) in modes and 0 < info.st_size <= maximum)
     return path.read_bytes()
 
-def check(expected, profile):
+def check(expected: str, profile: str) -> dict[str, object]:
     need(os.geteuid() == 0 and SHA.fullmatch(expected) is not None and
          profile in ('default', 'local'))
     for parent in (pathlib.Path('/opt'), ROOT, ROOT / 'sovagrid-agent',
