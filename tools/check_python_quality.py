@@ -18,8 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PAYLOADS: dict[str, tuple[str, ...]] = {
     "agent_rpc": ("_REMOTE_COMMON", "_PREFLIGHT", "_CALL_SCRIPT", "_STAGE_SCRIPT", "_STAGE_CONTROL"),
     "container_action_setup_remote": ("SCRIPT",),
+    "host_backup_remote": ("SCRIPT",),
+    "host_backup_transfer": ("STREAM_SCRIPT",),
     "hub_backup_remote": ("SCRIPT",),
-    "hub_only_update": ("_INSTALLED_SCRIPT", "_VERIFY_CANDIDATE_SCRIPT"),
+    "hub_only_update": ("_INSTALLED_SCRIPT", "_VERIFY_CANDIDATE_SCRIPT", "_TIMER_HELPER_CHECK"),
     "local_commands_remote": ("SCRIPT",),
     "local_container_inventory": ("_SOURCE_PROBE",),
     "local_operations": ("_SOURCE_PROBE",),

@@ -51,6 +51,7 @@ IMAGE_MANIFEST_FIELDS = frozenset((
 # artifact. No caller-supplied path reaches the server. Refusals go only to the
 # suppressed SSH stderr; stdout is exclusively the selected artifact stream.
 STREAM_SCRIPT = SOURCE_PROOF + r'''
+from typing import Callable
 fds = []
 try:
     need(len(sys.argv) == 6, 'ARGS')
@@ -91,7 +92,7 @@ try:
          before.st_nlink == 1 and
          (0 < before.st_size <= length if metadata else before.st_size == length),
          'UNSAFE_FILE')
-    fingerprint = lambda info: (info.st_dev, info.st_ino, info.st_mode,
+    fingerprint: Callable[[os.stat_result], tuple[int, ...]] = lambda info: (info.st_dev, info.st_ino, info.st_mode,
                                 info.st_uid, info.st_gid, info.st_nlink,
                                 info.st_size, info.st_mtime_ns, info.st_ctime_ns)
     digest = hashlib.sha256()

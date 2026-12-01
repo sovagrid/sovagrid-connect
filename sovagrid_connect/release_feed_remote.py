@@ -3,7 +3,6 @@
 """Exact-source preflight before reviewing or changing the signed feed."""
 
 SOURCE_PROOF = r'''from __future__ import annotations
-from collections.abc import Mapping
 from typing import TypedDict, cast
 
 class FeedDocument(TypedDict):
@@ -17,7 +16,7 @@ class FeedProof(TypedDict):
     units_verified: bool
     feed: FeedDocument
 
-import hashlib, json, os, pathlib, re, stat, subprocess, sys
+import hashlib, json, os, pathlib, re, stat, sys
 
 ROOT = pathlib.Path('/opt/sovagrid-src')
 DEPLOY = ROOT / 'sovagrid-blueprint/deploy'
@@ -113,6 +112,8 @@ def source(expected: str) -> dict[str, str]:
 '''
 
 FEED_PROOF = r'''
+from collections.abc import Mapping
+import subprocess
 def units(hashes: Mapping[str, str]) -> bool:
     checked_dir(UNITS)
     names = ('sovagrid-release-feed.service', 'sovagrid-release-feed.timer')
