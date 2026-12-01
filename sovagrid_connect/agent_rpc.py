@@ -15,7 +15,6 @@ import os
 from pathlib import Path
 import re
 import shlex
-import signal
 import subprocess
 import tarfile
 import tempfile
@@ -25,6 +24,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator
 from typing import cast
 
+from .platform_types import posix_processes, posix_signals
 from .core import ConnectionOptions
 from .installer_transport import InstallerTransport
 from .installer import InstallError, ServerInstaller, _snapshot_with_digest
@@ -569,7 +569,7 @@ class AgentRPC:
     def _kill(process: subprocess.Popen[bytes]) -> None:
         if os.name == "posix":
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                posix_processes.killpg(process.pid, posix_signals.SIGKILL)
             except ProcessLookupError:
                 pass
         elif os.name == "nt":

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import TypedDict
 
+from .platform_types import posix_processes, posix_signals
 from .askpass import helper_path
 from .core import TunnelError
 
@@ -210,12 +211,12 @@ class KeyGenerator:
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW"))
             else:
-                os.killpg(process.pid, signal.SIGTERM)
+                posix_processes.killpg(process.pid, signal.SIGTERM)
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 if os.name != "nt":
-                    os.killpg(process.pid, signal.SIGKILL)
+                    posix_processes.killpg(process.pid, posix_signals.SIGKILL)
                 else:
                     process.kill()
                 process.wait(timeout=2)

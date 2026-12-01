@@ -26,6 +26,7 @@ import threading
 import time
 import uuid
 
+from .platform_types import posix_files
 from .auto_update import target_id
 from .host_backup import HostBackupController
 from .host_backup_request import HostBackupRequestStore, PrivateRequestDirectory
@@ -266,7 +267,7 @@ class RestoreRecordStore(PrivateRequestDirectory):
             if os.name == "nt":
                 _windows_publish(temporary, path)
             else:
-                parent = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                parent = os.open(self.directory, os.O_RDONLY | posix_files.O_DIRECTORY | posix_files.O_NOFOLLOW)
                 try:
                     _publish_exclusive(parent, temporary.name, path.name)
                     os.fsync(parent)

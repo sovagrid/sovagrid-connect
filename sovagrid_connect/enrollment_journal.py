@@ -26,6 +26,7 @@ import tempfile
 import time
 import uuid
 
+from .platform_types import PosixLocks, posix_files, posix_identity
 from .core import _host, _port, _user
 from .enrollment_protocol import (ProtocolError, validate_cas, validate_hub_trust,
                                   validate_registration, validate_stage_descriptor,
@@ -290,7 +291,7 @@ class CheckpointStore(ABC, Generic[RecordT]):
                 self._sid = _windows_sid()
             _windows_acl(path, self._sid)
         else:
-            _require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == (0o700 if directory else 0o600))
+            _require(info.st_uid == posix_identity.getuid() and stat.S_IMODE(info.st_mode) == (0o700 if directory else 0o600))
         return info
 
 
@@ -317,7 +318,7 @@ class CheckpointStore(ABC, Generic[RecordT]):
                      and not getattr(info, "st_file_attributes", 0) & 0x400)
             if os.name != "nt":
                 sticky = info.st_uid == 0 and info.st_mode & stat.S_ISVTX
-                _require(info.st_uid in (0, os.getuid()) and (not info.st_mode & 0o022 or sticky))
+                _require(info.st_uid in (0, posix_identity.getuid()) and (not info.st_mode & 0o022 or sticky))
         self._inspect(self.root, directory=True)
 
 
@@ -359,7 +360,8 @@ class CheckpointStore(ABC, Generic[RecordT]):
                         lock_byte(fd, getattr(msvcrt, "LK_NBLCK"), 1)
                     else:
                         import fcntl
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        locks = cast(PosixLocks, fcntl)
+                        locks.flock(fd, locks.LOCK_EX | locks.LOCK_NB)
                     break
                 except (BlockingIOError, OSError):
                     if time.monotonic() >= deadline:
@@ -391,7 +393,7 @@ class CheckpointStore(ABC, Generic[RecordT]):
 
     def _sync_directory(self) -> None:
         if os.name != "nt":
-            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(self.root, os.O_RDONLY | posix_files.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
             try:
                 os.fsync(fd)
             finally:
@@ -409,7 +411,7 @@ class CheckpointStore(ABC, Generic[RecordT]):
             if os.name == "nt":
                 _windows_protect(Path(temporary), sid=self._sid)
             else:
-                os.fchmod(descriptor, 0o600)
+                posix_files.fchmod(descriptor, 0o600)
             with os.fdopen(descriptor, "wb") as stream:
                 fd = None
                 stream.write(raw)

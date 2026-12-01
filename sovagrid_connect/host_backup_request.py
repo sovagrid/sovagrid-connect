@@ -14,6 +14,7 @@ import stat
 import time
 from collections.abc import Iterable
 
+from .platform_types import posix_identity
 from .auto_update import target_id
 from .core import ConnectionOptions
 from .installer import InstallError
@@ -70,7 +71,7 @@ class PrivateRequestDirectory:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = self.directory.lstat()
         if (not stat.S_ISDIR(info.st_mode) or
-                os.name != "nt" and (info.st_uid != os.getuid() or
+                os.name != "nt" and (info.st_uid != posix_identity.getuid() or
                                      stat.S_IMODE(info.st_mode) != 0o700)):
             raise InstallError("Каталог сохранённых запросов небезопасен")
 
@@ -82,7 +83,7 @@ class PrivateRequestDirectory:
     @staticmethod
     def _file(info: os.stat_result) -> None:
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
-                os.name != "nt" and (info.st_uid != os.getuid() or
+                os.name != "nt" and (info.st_uid != posix_identity.getuid() or
                                      stat.S_IMODE(info.st_mode) != 0o600)):
             raise InstallError("Сохранённый запрос полной копии имеет небезопасные права")
 

@@ -18,6 +18,7 @@ import sys
 import threading
 from typing import Callable, cast
 
+from .platform_types import posix_files
 from .installer import InstallError
 from .promotion import PromotionController
 from .host_backup_types import PortableReceipt
@@ -269,6 +270,8 @@ def _stream_remote(transport: PromotionController, kind: str, identity: str, man
 
 def _publish_exclusive(parent_fd: int, stage_name: str, final_name: str) -> None:
     """Rename a complete directory without replacing an existing destination."""
+    routine: str
+    flag: int
     if sys.platform == "darwin":
         routine, flag = "renameatx_np", 0x00000004  # RENAME_EXCL
     elif sys.platform.startswith("linux"):
@@ -296,7 +299,7 @@ def _open_destination(destination: Path) -> int:
         before = destination.lstat()
         if not stat.S_ISDIR(before.st_mode):
             raise InstallError("Выбранный путь не является обычным каталогом")
-        fd = os.open(destination, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = os.open(destination, os.O_RDONLY | posix_files.O_DIRECTORY | posix_files.O_NOFOLLOW)
         after = os.fstat(fd)
         if (not stat.S_ISDIR(after.st_mode) or
                 (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)):
@@ -538,12 +541,12 @@ def export_portable_files(transport: PromotionController, destination: Path, *, 
         _absent(parent_fd, final_name)
         os.mkdir(stage_name, 0o700, dir_fd=parent_fd)
         created = True
-        stage_fd = os.open(stage_name, os.O_RDONLY | os.O_DIRECTORY |
-                           os.O_NOFOLLOW, dir_fd=parent_fd)
+        stage_fd = os.open(stage_name, os.O_RDONLY | posix_files.O_DIRECTORY |
+                           posix_files.O_NOFOLLOW, dir_fd=parent_fd)
         info = os.fstat(stage_fd)
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != posix_files.getuid():
             raise InstallError("Временная папка переносимой копии изменилась")
-        os.fchmod(stage_fd, 0o700)
+        posix_files.fchmod(stage_fd, 0o700)
         if stat.S_IMODE(os.fstat(stage_fd).st_mode) != 0o700:
             raise InstallError("Не удалось защитить временную папку переносимой копии")
         for filename, kind, size, digest in _parts(
@@ -553,13 +556,13 @@ def export_portable_files(transport: PromotionController, destination: Path, *, 
                      "Передаём манифест переносимой копии…")
             fd = os.open(filename, (os.O_RDWR if kind in METADATA_LIMITS else os.O_WRONLY) |
                          os.O_CREAT | os.O_EXCL |
-                         os.O_NOFOLLOW | getattr(os, "O_BINARY", 0),
+                         posix_files.O_NOFOLLOW | getattr(os, "O_BINARY", 0),
                          0o600, dir_fd=stage_fd)
             try:
-                os.fchmod(fd, 0o600)
+                posix_files.fchmod(fd, 0o600)
                 info = os.fstat(fd)
                 if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
-                        info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+                        info.st_uid != posix_files.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
                     raise InstallError("Не удалось защитить архив переносимой копии")
                 received, actual = _stream_remote(
                     transport, kind, archive_id, current_manifest_sha256,
@@ -570,13 +573,13 @@ def export_portable_files(transport: PromotionController, destination: Path, *, 
             finally:
                 os.close(fd)
         fd = os.open("receipt.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL |
-                     os.O_NOFOLLOW | getattr(os, "O_BINARY", 0),
+                     posix_files.O_NOFOLLOW | getattr(os, "O_BINARY", 0),
                      0o600, dir_fd=stage_fd)
         try:
-            os.fchmod(fd, 0o600)
+            posix_files.fchmod(fd, 0o600)
             info = os.fstat(fd)
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
-                    info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+                    info.st_uid != posix_files.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
                 raise InstallError("Не удалось защитить квитанцию переносимой копии")
             _write_all(fd, raw_receipt)
             os.fsync(fd)
