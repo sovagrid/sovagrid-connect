@@ -42,7 +42,7 @@ class StarterPinTests(unittest.TestCase):
         self.assertEqual(pins["_APPROVED_HUB_ONLY_UPDATE_BUNDLE_SHA256"],
                          PUBLISHED_SERVER_SOURCE_SHA256)
         self.assertEqual(pins["_APPROVED_LOCAL_OPERATIONS_MANIFEST_SHA256"],
-                         "a4b6d3073b8f0ef61b8fad47a61ebdd5441abeee92a39f05dd43082463c8e860")
+                         "a0eaaf1196917dbfa8178d99b7f1bf3f171eb4d5dad9a83997062b70100328a4")
 
     def test_starter_and_older_manifests_remain_in_runtime_allowlists(self) -> None:
         source = Path(__file__).resolve().parents[1] / "sovagrid_connect/gui.py"
@@ -60,6 +60,7 @@ class StarterPinTests(unittest.TestCase):
             "8576ddc2ac072e2b90c44bd57b86a2a9917e4d6b88470826e96e3304b2ad3618",
             "b82237e09075504b672d53e0f9b00f01b6ee7df7870cc7d159a64ea611483fc1",
             "1aee10042ed6d45a1ccc3c194af280b08653627f289ae0a9e7943e09e9a41532",
+            "a4b6d3073b8f0ef61b8fad47a61ebdd5441abeee92a39f05dd43082463c8e860",
             approved_release_pins()["_APPROVED_LOCAL_OPERATIONS_MANIFEST_SHA256"],
         )
         for assignment in assignments:
