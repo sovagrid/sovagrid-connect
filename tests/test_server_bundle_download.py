@@ -46,7 +46,7 @@ class Opener:
 
 
 class ServerBundleDownloadTests(unittest.TestCase):
-    def test_published_release_pin_matches_reviewed_v141_asset(self) -> None:
+    def test_published_release_pin_matches_reviewed_v150_asset(self) -> None:
         self.assertEqual(PUBLISHED_SERVER_VERSION, "1.5.0")
         self.assertEqual(PUBLISHED_SERVER_SOURCE_URL,
                          "https://github.com/sovagrid/sovagrid-blueprint/releases/download/"
