@@ -56,11 +56,11 @@ from .auto_update import (AutoUpdatePolicyStore, AutoUpdateError,
                           run_pinned_update, target_id)
 
 
-# Published server-v1.4.1 source bundle. Connect verifies these exact bytes
+# Published server-v1.5.0 source bundle. Connect verifies these exact bytes
 # and the installed source before each root operation.
 _APPROVED_SERVER_SOURCE_SHA256 = PUBLISHED_SERVER_SOURCE_SHA256
-_APPROVED_PROMOTION_BUNDLE_SHA256: str | None = "56e259883134f70ce7813cc8cb732e77ed7cd81deac6b7dcda5d113cd05c6a0c"
-_APPROVED_HUB_ONLY_UPDATE_BUNDLE_SHA256: str | None = "56e259883134f70ce7813cc8cb732e77ed7cd81deac6b7dcda5d113cd05c6a0c"
+_APPROVED_PROMOTION_BUNDLE_SHA256: str | None = "3f12f4c36cfd89a289078e83f8c5dbc4d816ee1743bdc6e8650edb4fadac40a0"
+_APPROVED_HUB_ONLY_UPDATE_BUNDLE_SHA256: str | None = "3f12f4c36cfd89a289078e83f8c5dbc4d816ee1743bdc6e8650edb4fadac40a0"
 _APPROVED_LOCAL_OPERATIONS_MANIFEST_SHA256: str | None = "8576ddc2ac072e2b90c44bd57b86a2a9917e4d6b88470826e96e3304b2ad3618"
 _APPROVED_LOCAL_CONTAINER_INVENTORY_MANIFEST_SHA256: str | None = "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd"
 # Extend this allowlist only after each signed-feed server bundle passes VM review.
@@ -70,6 +70,8 @@ _APPROVED_RELEASE_FEED_MANIFEST_SHA256S: tuple[str, ...] = (
     "ec6f567b0292916dd3f104f1441451708a955b79d02ef91f82237a8cf8603f1f",
     "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd",
     "8576ddc2ac072e2b90c44bd57b86a2a9917e4d6b88470826e96e3304b2ad3618",
+    "b82237e09075504b672d53e0f9b00f01b6ee7df7870cc7d159a64ea611483fc1",
+    "1b43aa04c23cccad4dbd82e92ae99c90163201d91031bde887837faa106473b1",
 )
 _APPROVED_SERVICE_SETUP_MANIFEST_SHA256: str | None = "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd"
 _APPROVED_CONTAINER_ACTION_MANIFEST_SHA256: str | None = "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd"
@@ -84,6 +86,8 @@ _APPROVED_ADVANCED_MANIFEST_SHA256S: tuple[str, ...] = (
     "ec6f567b0292916dd3f104f1441451708a955b79d02ef91f82237a8cf8603f1f",
     "94c0405382866d24f8b685a7df09c962a4e5f32cf2b5c9dd7b41f3644ea0cfbd",
     "8576ddc2ac072e2b90c44bd57b86a2a9917e4d6b88470826e96e3304b2ad3618",
+    "b82237e09075504b672d53e0f9b00f01b6ee7df7870cc7d159a64ea611483fc1",
+    "1b43aa04c23cccad4dbd82e92ae99c90163201d91031bde887837faa106473b1",
 )
 
 

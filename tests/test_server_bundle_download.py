@@ -47,12 +47,12 @@ class Opener:
 
 class ServerBundleDownloadTests(unittest.TestCase):
     def test_published_release_pin_matches_reviewed_v141_asset(self) -> None:
-        self.assertEqual(PUBLISHED_SERVER_VERSION, "1.4.1")
+        self.assertEqual(PUBLISHED_SERVER_VERSION, "1.5.0")
         self.assertEqual(PUBLISHED_SERVER_SOURCE_URL,
                          "https://github.com/sovagrid/sovagrid-blueprint/releases/download/"
-                         "server-v1.4.1/SovaGrid-server-source.tar.gz")
+                         "server-v1.5.0/SovaGrid-server-source.tar.gz")
         self.assertEqual(PUBLISHED_SERVER_SOURCE_SHA256,
-                         "56e259883134f70ce7813cc8cb732e77ed7cd81deac6b7dcda5d113cd05c6a0c")
+                         "3f12f4c36cfd89a289078e83f8c5dbc4d816ee1743bdc6e8650edb4fadac40a0")
 
     def test_verified_update_cache_survives_dialog_and_rechecks_existing_bytes(self) -> None:
         payload = b"published update fixture"
