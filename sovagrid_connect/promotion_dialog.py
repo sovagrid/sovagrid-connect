@@ -4,7 +4,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 from pathlib import Path
+from typing import cast
 import queue
 import threading
 import tkinter as tk
@@ -13,6 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 from .ssh_route import describe_ssh_route
 from .installer import InstallError, nearby_server_bundle
 from .promotion import PromotionController, PromotionPreview
+from .promotion_protocol import PromotionState
 
 
 _PHASE_LABEL = {
@@ -25,13 +31,13 @@ _PHASE_LABEL = {
 
 
 class PromotionDialog:
-    def __init__(self, root, theme, options, on_closed, on_ready, *, approved_sha256: str | None):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], on_ready: Callable[[ConnectionOptions, PromotionState], None], *, approved_sha256: str | None) -> None:
         self.root, self.theme, self.options = root, theme, options
         self.on_closed, self.on_ready = on_closed, on_ready
         self.approved_sha256 = approved_sha256
         self.controller: PromotionController | None = None
         self.preview_result: PromotionPreview | None = None
-        self.ready_state = None
+        self.ready_state: PromotionState | None = None
         self.busy = False
         self.closed = False
         self.events: queue.SimpleQueue[tuple[str, object]] = queue.SimpleQueue()
@@ -131,11 +137,12 @@ class PromotionDialog:
         self._set_busy(True)
         self.status.set("Проверка пакета и внешнего Agent без изменений…")
         selected = Path(self.source.get())
+        approved_sha256 = self.approved_sha256
 
         def worker() -> None:
             try:
                 controller = PromotionController(
-                    self.options, approved_archive_sha256=self.approved_sha256,
+                    self.options, approved_archive_sha256=approved_sha256,
                     progress=lambda text: self.events.put(("progress", text)),
                 )
                 result = controller.preview(selected)
@@ -190,8 +197,8 @@ class PromotionDialog:
             if event == "progress":
                 self.status.set(str(payload))
             elif event == "checked":
-                self.controller, self.preview_result = payload
-                preview = self.preview_result
+                self.controller, preview = cast(tuple[PromotionController, PromotionPreview], payload)
+                self.preview_result = preview
                 state = preview.state
                 self._show(
                     f"SSH: {preview.options.user}@{preview.options.host}:{preview.options.port}\n"
@@ -209,7 +216,7 @@ class PromotionDialog:
                     self.status.set("План готов. Сверьте SSH-сервер и SHA-256 перед подтверждением.")
                 self._set_busy(False)
             elif event == "applied":
-                self.ready_state = payload
+                self.ready_state = cast(PromotionState, payload)
                 self.status.set("Локальный Hub активен. Осталась независимая проверка панели и метрик.")
                 self._set_busy(False)
             elif event == "error":

@@ -4,6 +4,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+from .theme import ThemeManager
+from .keygen import GeneratedKey
+
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -11,8 +15,8 @@ from .ssh_route import MAX_SSH_HOPS, SSHJumpHost, _port, display_ssh_endpoint
 from .keygen_dialog import KeyGenerationDialog
 
 
-def _grab_on_show(window) -> None:
-    def on_show(event) -> None:
+def _grab_on_show(window: tk.Toplevel) -> None:
+    def on_show(event: tk.Event[tk.Misc]) -> None:
         if event.widget is window:
             window.grab_set()
 
@@ -20,7 +24,7 @@ def _grab_on_show(window) -> None:
 
 
 class SSHRouteDialog:
-    def __init__(self, parent, theme, hops, target_user, on_apply, *, guided: bool):
+    def __init__(self, parent: tk.Tk | tk.Toplevel, theme: ThemeManager, hops: Sequence[SSHJumpHost], target_user: str, on_apply: Callable[[tuple[SSHJumpHost, ...], int | None], None], *, guided: bool) -> None:
         self.theme = theme
         self.hops = list(hops)
         self.target_user = target_user
@@ -102,7 +106,7 @@ class SSHRouteDialog:
             self.list.see(str(selected))
         self._refresh_controls()
 
-    def _refresh_controls(self, _event=None) -> None:
+    def _refresh_controls(self, _event: object=None) -> None:
         index = self._selected()
         availability = {"add": len(self.hops) < MAX_SSH_HOPS, "edit": index is not None,
                         "remove": index is not None, "up": index is not None and index > 0,
@@ -162,7 +166,7 @@ class SSHRouteDialog:
                 fields["identity"].set(selected)
 
         def create_key() -> None:
-            def on_created(_target, key) -> None:
+            def on_created(_target: str, key: GeneratedKey) -> None:
                 fields["identity"].set(str(key.private_path))
 
             dialog = KeyGenerationDialog(editor, self.theme, "jump_identity", on_created, editor.grab_set)

@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from .theme import ThemeManager
+
 from pathlib import Path
 import queue
 import threading
@@ -14,15 +17,15 @@ from .keygen import GeneratedKey, KeyGenerationError, KeyGenerator, default_key_
 
 
 class KeyGenerationDialog:
-    def __init__(self, root, theme, target: str, on_created, on_closed):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, target: str, on_created: Callable[[str, GeneratedKey], None], on_closed: Callable[[], None]) -> None:
         self.root, self.target = root, target
         self.on_created, self.on_closed = on_created, on_closed
         self.busy = False
         self.close_requested = False
         self.closed = False
-        self.generator = None
+        self.generator: KeyGenerator | None = None
         self.result: GeneratedKey | None = None
-        self.events = queue.SimpleQueue()
+        self.events: queue.SimpleQueue[tuple[KeyGenerator, GeneratedKey | str]] = queue.SimpleQueue()
         self.window = tk.Toplevel(root)
         self.window.title("Создать SSH-ключ · SovaGrid Connect")
         self.window.transient(root)
@@ -126,7 +129,8 @@ class KeyGenerationDialog:
             return
         if self.busy:
             self.close_requested = True
-            self.generator.cancel()
+            if self.generator is not None:
+                self.generator.cancel()
             self.status.set("Отменяем создание ключа…")
             self.close_button.configure(state="disabled")
             return

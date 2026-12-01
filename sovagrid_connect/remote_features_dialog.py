@@ -3,7 +3,16 @@
 """Explicit, reviewable feature management for an enrolled remote Agent."""
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from typing import cast
+from .theme import ThemeManager
+from .core import Tunnel
+from .remote_agent_features import RemoteAgentFeatures
+from .enrollment_types import AgentFeatures
+from .remote_feature_types import FeatureReview, ServerChoice
+
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 import queue
 import threading
@@ -17,13 +26,13 @@ from .installer import InstallError, nearby_server_bundle
 from .ssh_profiles import OpenSSHProfiles, ProfileImportError
 
 
-def friendly_error(error):
+def friendly_error(error: Exception) -> str:
     # Queue only messages from local, sanitized exception families. Unknown
     # exception text may contain response data, SSH diagnostics or credentials.
     try:
         from .remote_agent_features import FeatureError
     except ImportError:
-        feature_errors = ()
+        feature_errors: tuple[type[Exception], ...] = ()
     else:
         feature_errors = (FeatureError,)
     if isinstance(error, feature_errors + (RPCError, EnrollmentAPIError, InstallError, ProfileImportError)):
@@ -32,23 +41,27 @@ def friendly_error(error):
 
 
 class RemoteFeaturesDialog:
-    def __init__(self, root, theme, tunnel, on_closed, *, controller_factory=None):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, tunnel: Tunnel, on_closed: Callable[[], None], *, controller_factory: Callable[..., RemoteAgentFeatures] | None=None) -> None:
         if controller_factory is None:
             from .remote_agent_features import RemoteAgentFeatures
             controller_factory = RemoteAgentFeatures
         self.root, self.theme, self.tunnel, self.on_closed = root, theme, tunnel, on_closed
         self.controller_factory = controller_factory
-        self.controller = self.progress_binding = None
-        self.prepared = self.review = None
-        self.prepared_context = None
-        self.pending_context = None
+        self.controller: RemoteAgentFeatures | None = None
+        self.progress_binding: dict[str, int] | None = None
+        self.prepared: FeatureReview | None = None
+        self.review: FeatureReview | None = None
+        self.prepared_context: tuple[str, ConnectionOptions, str] | None = None
+        self.pending_context: tuple[str, ConnectionOptions, str] | None = None
         self.authenticated = False
         self.busy = self.closed = self.close_requested = False
         self.generation = 0
-        self.events = queue.SimpleQueue()
-        self.servers = {}
-        self.catalog = None
-        self.fields, self.entries, self.input_controls = {}, {}, []
+        self.events: queue.SimpleQueue[tuple[int, str, object]] = queue.SimpleQueue()
+        self.servers: dict[str, ServerChoice] = {}
+        self.catalog: OpenSSHProfiles | None = None
+        self.fields: dict[str, tk.StringVar] = {}
+        self.entries: dict[str, ttk.Entry] = {}
+        self.input_controls: list[ttk.Button | ttk.Entry | ttk.Combobox | ttk.Checkbutton] = []
         self._syncing = False
         self.selection, self.profile = tk.StringVar(), tk.StringVar()
         self.status = tk.StringVar(value="Войдите как администратор Hub и загрузите список серверов.")
@@ -74,7 +87,7 @@ class RemoteFeaturesDialog:
         body.columnconfigure(1, weight=1)
         item = self.canvas.create_window((0, 0), window=body, anchor="nw")
         body.bind("<Configure>", lambda _event: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        def resize(event):
+        def resize(event: tk.Event[tk.Misc]) -> None:
             self.canvas.itemconfigure(item, width=event.width)
             for child in body.winfo_children():
                 if isinstance(child, ttk.Label):
@@ -162,9 +175,9 @@ class RemoteFeaturesDialog:
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.grab_set()
         self._controls()
-        self._pump_after = self.window.after(100, self.pump)
+        self._pump_after: str | None = self.window.after(100, self.pump)
 
-    def _entry(self, body, row, key, label, initial, *, choose=False):
+    def _entry(self, body: ttk.Frame, row: int, key: str, label: str, initial: str, *, choose: bool=False) -> None:
         ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=3)
         self.fields[key] = tk.StringVar(value=initial)
         entry = ttk.Entry(body, textvariable=self.fields[key], show="●" if key == "password" else "", width=34)
@@ -172,17 +185,17 @@ class RemoteFeaturesDialog:
         self.entries[key] = entry
         self.input_controls.append(entry)
         if choose:
-            button = ttk.Button(body, text="Выбрать…", command=lambda selected=key: self._choose(selected))
+            button = ttk.Button(body, text="Выбрать…", command=partial(self._choose, key))
             button.grid(row=row, column=2, padx=(8, 0), pady=3)
             self.input_controls.append(button)
 
-    def _show(self, text):
+    def _show(self, text: str) -> None:
         self.details.configure(state="normal")
         self.details.delete("1.0", "end")
         self.details.insert("1.0", text)
         self.details.configure(state="disabled")
 
-    def _controls(self):
+    def _controls(self) -> None:
         available = not self.busy and not self.close_requested
         for control in self.input_controls:
             control.configure(state="normal" if available else "disabled")
@@ -198,7 +211,7 @@ class RemoteFeaturesDialog:
         self.close_button.configure(state="disabled" if self.close_requested else "normal",
                                     text="Остановить и закрыть" if self.busy else "Закрыть")
 
-    def _invalidate(self):
+    def _invalidate(self) -> None:
         self.prepared = self.review = self.prepared_context = None
         self._syncing = True
         try:
@@ -207,7 +220,7 @@ class RemoteFeaturesDialog:
         finally:
             self._syncing = False
 
-    def _auth_edited(self, *_args):
+    def _auth_edited(self, *_args: object) -> None:
         if self._syncing or self.busy or self.closed or self.close_requested:
             return
         self.authenticated = False
@@ -218,7 +231,7 @@ class RemoteFeaturesDialog:
         self.status.set("Данные входа изменены. Загрузите список серверов заново.")
         self._controls()
 
-    def _context_edited(self, *_args):
+    def _context_edited(self, *_args: object) -> None:
         if self._syncing or self.busy or self.closed or self.close_requested:
             return
         self._invalidate()
@@ -226,7 +239,7 @@ class RemoteFeaturesDialog:
         self.status.set("Проверьте выбранный сервер перед изменением функций.")
         self._controls()
 
-    def _feature_edited(self):
+    def _feature_edited(self) -> None:
         if self.busy or self.closed or self.close_requested or self.prepared is None:
             return
         if not self.feature_values["commands"].get():
@@ -236,7 +249,7 @@ class RemoteFeaturesDialog:
         self.status.set("Функции выбраны. Нажмите «Проверить план» перед применением.")
         self._controls()
 
-    def _choose(self, key):
+    def _choose(self, key: str) -> None:
         if self.busy or self.closed or self.close_requested:
             return
         selected = filedialog.askopenfilename(parent=self.window,
@@ -244,14 +257,14 @@ class RemoteFeaturesDialog:
         if not self.closed and not self.close_requested and not self.busy and selected:
             self.fields[key].set(selected)
 
-    def _profile_file(self):
+    def _profile_file(self) -> None:
         if self.busy or self.closed or self.close_requested:
             return
         selected = filedialog.askopenfilename(parent=self.window, title="Выберите SSH config")
         if not self.closed and not self.close_requested and not self.busy and selected:
             self._load_profiles(Path(selected))
 
-    def _load_profiles(self, path, quiet=False):
+    def _load_profiles(self, path: Path, quiet: bool=False) -> None:
         self.catalog = None
         self.profile.set("")
         self.profile_choice.configure(values=())
@@ -262,7 +275,7 @@ class RemoteFeaturesDialog:
             if not quiet:
                 self.status.set(str(error))
 
-    def _import_profile(self, _event=None):
+    def _import_profile(self, _event: object=None) -> None:
         if self.busy or self.closed or self.close_requested or self.catalog is None:
             return
         profile = self.catalog.profile(self.profile.get(), allow_chain=False)
@@ -279,7 +292,7 @@ class RemoteFeaturesDialog:
             if key in self.fields:
                 self.fields[key].set("" if value is None else str(value))
 
-    def _credentials(self):
+    def _credentials(self) -> dict[str, str]:
         result = {"username": self.fields["username"].get().strip(), "password": self.fields["password"].get()}
         self._syncing = True
         try:
@@ -288,7 +301,7 @@ class RemoteFeaturesDialog:
             self._syncing = False
         return result
 
-    def _new_controller(self):
+    def _new_controller(self) -> tuple[RemoteAgentFeatures | None, RemoteAgentFeatures]:
         previous = self.controller
         binding = {"generation": self.generation + 1}
         controller = self.controller_factory(self.tunnel,
@@ -296,14 +309,14 @@ class RemoteFeaturesDialog:
         self.controller, self.progress_binding = controller, binding
         return previous, controller
 
-    def _start(self, action, function):
+    def _start(self, action: str, function: Callable[[], object]) -> None:
         self.busy = True
         self.generation += 1
         generation = self.generation
         if self.progress_binding is not None:
             self.progress_binding["generation"] = generation
         self._controls()
-        def worker():
+        def worker() -> None:
             try:
                 result = function()
             except Exception as error:
@@ -312,7 +325,7 @@ class RemoteFeaturesDialog:
                 self.events.put((generation, "done", (action, result)))
         threading.Thread(target=worker, daemon=True, name="sovagrid-remote-features").start()
 
-    def load_servers(self):
+    def load_servers(self) -> None:
         if self.busy or self.closed or self.close_requested:
             return
         credentials = self._credentials()
@@ -325,16 +338,18 @@ class RemoteFeaturesDialog:
             return
         self._invalidate()
         self.status.set("Подтверждаем администратора и загружаем серверы Hub…")
-        def run():
+        if controller is None:
+            raise InstallError("Подключение Hub не подготовлено")
+        def run() -> object:
             try:
                 if previous is not None:
                     previous.close()
-                return controller.list_servers(**({} if reuse else {"credentials": credentials}))
+                return controller.list_servers(credentials=None if reuse else credentials)
             finally:
                 credentials.clear()
         self._start("servers", run)
 
-    def _context(self):
+    def _context(self) -> tuple[str, ConnectionOptions, str]:
         values = {key: value.get().strip() for key, value in self.fields.items() if key not in ("username", "password")}
         selected = self.servers.get(self.selection.get())
         if selected is None:
@@ -346,7 +361,7 @@ class RemoteFeaturesDialog:
             jump_host_key_alias=values["jump_host_key_alias"] or None).validated()
         return selected["id"], options, values["bundle"]
 
-    def check(self):
+    def check(self) -> None:
         if self.busy or self.closed or self.close_requested or self.controller is None or not self.authenticated:
             return
         try:
@@ -360,10 +375,12 @@ class RemoteFeaturesDialog:
         self.status.set("Проверяем установленный Agent и доступ по SSH без изменений…")
         self._start("prepare", lambda: controller.prepare(target_options=options, server_id=server_id, bundle=bundle))
 
-    def _features(self):
-        return {name: value.get() for name, value in self.feature_values.items()}
+    def _features(self) -> AgentFeatures:
+        return {"commands": self.feature_values["commands"].get(),
+                "terminal": self.feature_values["terminal"].get(),
+                "files": self.feature_values["files"].get()}
 
-    def preview_features(self):
+    def preview_features(self) -> None:
         if self.busy or self.closed or self.close_requested or self.controller is None or self.prepared is None:
             return
         try:
@@ -382,10 +399,11 @@ class RemoteFeaturesDialog:
         self.status.set("Повторно проверяем состояние и готовим план…")
         self._start("preview", lambda: controller.preview(features))
 
-    def _review_text(self, result):
+    def _review_text(self, result: FeatureReview) -> str:
         labels = {"commands": "Удалённые команды", "terminal": "Терминал PTY", "files": "Файлы workspace"}
         current, desired = result.get("current", {}), result.get("desired", result.get("current", {}))
-        state = lambda value: "включено" if value else "выключено"
+        def state(value: object) -> str:
+            return "включено" if value else "выключено"
         lines = [f"Сервер: {result.get('name', '')}"]
         if result.get("recovery_required"):
             lines.append("Найдена незавершённая операция. Повторная проверка сверит фактические настройки перед продолжением.")
@@ -403,7 +421,7 @@ class RemoteFeaturesDialog:
             "Существующий SSH-маршрут и файлы пользователя сохраняются."))
         return "\n".join(lines)
 
-    def apply(self):
+    def apply(self) -> None:
         if self.busy or self.closed or self.close_requested or self.review is None or self.controller is None:
             return
         review, controller, generation = self.review, self.controller, self.generation
@@ -434,7 +452,7 @@ class RemoteFeaturesDialog:
         self.status.set("Применяем проверенный план. При прерывании потребуется повторно проверить фактическое состояние.")
         self._start("apply", controller.apply)
 
-    def close(self):
+    def close(self) -> None:
         if self.closed:
             return
         self.close_requested = True
@@ -451,7 +469,7 @@ class RemoteFeaturesDialog:
         else:
             self._finish()
 
-    def _finish(self):
+    def _finish(self) -> None:
         if self.closed:
             return
         if self.controller is not None:
@@ -469,7 +487,7 @@ class RemoteFeaturesDialog:
         self.window.destroy()
         self.on_closed()
 
-    def pump(self):
+    def pump(self) -> None:
         self._pump_after = None
         if self.closed:
             return
@@ -479,10 +497,10 @@ class RemoteFeaturesDialog:
                 continue
             if kind == "progress":
                 if not self.close_requested:
-                    self.status.set(value)
+                    self.status.set(cast(str, value))
                 continue
             self.busy = False
-            action, result = value
+            action, result = cast(tuple[str, object], value)
             if action == "logout":
                 self._finish()
                 return
@@ -493,12 +511,13 @@ class RemoteFeaturesDialog:
                 self._invalidate()
                 if action == "servers":
                     self.authenticated = False
-                self.status.set(result + " Повторите проверку перед новым применением.")
+                self.status.set(cast(str, result) + " Повторите проверку перед новым применением.")
             elif action == "servers":
                 self.authenticated = True
-                old = self.servers.get(self.selection.get(), {}).get("id")
+                previous_server = self.servers.get(self.selection.get())
+                old = previous_server["id"] if previous_server else None
                 self.servers = {f"{item['name']} · {item['id'][:8]} ({index + 1})": item
-                                for index, item in enumerate(result)}
+                                for index, item in enumerate(cast(list[ServerChoice], result))}
                 self.server_choice.configure(values=tuple(self.servers))
                 self._syncing = True
                 try:
@@ -509,6 +528,7 @@ class RemoteFeaturesDialog:
                 self.status.set("Выберите сервер, укажите его SSH-доступ и нажмите «Проверить сервер»." if self.servers
                                 else "Подходящих подключённых Agent не найдено. Сначала добавьте сервер в Hub.")
             elif action == "prepare":
+                result = cast(FeatureReview, result)
                 try:
                     matching = self._context() == self.pending_context
                 except (ValueError, OSError):
@@ -523,7 +543,7 @@ class RemoteFeaturesDialog:
                 self._syncing = True
                 try:
                     for name, value in self.feature_values.items():
-                        value.set(result.get("desired", result["current"])[name])
+                        value.set(cast(Mapping[str, bool], result.get("desired", result["current"]))[name])
                 finally:
                     self._syncing = False
                 self._show(self._review_text(result))
@@ -532,6 +552,7 @@ class RemoteFeaturesDialog:
                                 "Сервер проверен. Выберите функции и нажмите «Проверить план».")
                 self.canvas.yview_moveto(1)
             elif action == "preview":
+                result = cast(FeatureReview, result)
                 try:
                     matching = self._context() == self.prepared_context and self._features() == result["desired"]
                 except (ValueError, OSError, KeyError):
@@ -547,12 +568,13 @@ class RemoteFeaturesDialog:
                                 else "Выбранные функции уже настроены. Изменения не требуются.")
                 self.canvas.yview_moveto(1)
             elif action == "apply":
+                result = cast(FeatureReview, result)
                 self._show(self._review_text(result))
                 self._invalidate()
                 # Keep the verified state visible while further edits require a
                 # fresh check; clearing these boxes would imply it was disabled.
                 for name, value in self.feature_values.items():
-                    value.set(result["current"][name])
+                    value.set(cast(Mapping[str, bool], result["current"])[name])
                 self.status.set("Функции применены и проверены. Повторная проверка покажет текущее состояние сервера."
                                 + (" Временный пакет ещё требует очистки при следующей проверке."
                                    if result.get("cleanup_required") else ""))

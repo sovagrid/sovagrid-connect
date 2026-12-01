@@ -4,6 +4,12 @@
 
 from __future__ import annotations
 
+from typing import cast
+
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 from datetime import datetime, timezone
 import queue
 import threading
@@ -56,7 +62,7 @@ def _restore_text(result: HubRestoreStatus) -> str:
 
 
 class HubBackupDialog:
-    def __init__(self, root, theme, options, on_closed, *, approved_manifest_sha256: str | tuple[str, ...] | None):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_manifest_sha256: str | tuple[str, ...] | None) -> None:
         self.root, self.theme, self.options, self.on_closed = root, theme, options, on_closed
         self.approved_manifest_sha256 = approved_manifest_sha256
         self.controller: HubBackupController | None = None
@@ -173,17 +179,17 @@ class HubBackupDialog:
         self.restore_history_button.configure(state="normal" if ready else "disabled")
         self.close_button.configure(state="disabled" if self.busy else "normal")
 
-    def _selection_changed(self, _event=None) -> None:
+    def _selection_changed(self, _event: object=None) -> None:
         selected = self.list.selection()
         if self.verified is not None and (not selected or selected[0] != self.verified.id):
             self.verified = None
             self._show("")
         self._controls()
 
-    def _run(self, kind: str, operation) -> None:
+    def _run(self, kind: str, operation: Callable[[], object]) -> None:
         self.busy = True
         self._controls()
-        def worker():
+        def worker() -> None:
             try:
                 self.events.put((kind, operation()))
             except Exception as exc:
@@ -306,7 +312,7 @@ class HubBackupDialog:
                         values=(created, _RESTORE_PHASE[row.phase], (row.target_id or "—")[:8], hub))
         actions = ttk.Frame(body)
         actions.pack(fill="x")
-        def inspect_selected():
+        def inspect_selected() -> None:
             selected = tree.selection()
             if not selected:
                 return
@@ -351,13 +357,13 @@ class HubBackupDialog:
                 continue
             self.busy = False
             if event == "refreshed":
-                self._render_state(payload)
+                self._render_state(cast(HubBackupState, payload))
             elif event == "verified":
-                self.verified = payload
-                self._show(_details_text(payload))
+                self.verified = cast(HubBackupDetails, payload)
+                self._show(_details_text(self.verified))
                 self.status.set("Копия прошла проверку. Секреты не показаны в приложении.")
             elif event == "created":
-                details, state = payload
+                details, state = cast(tuple[HubBackupDetails, HubBackupState], payload)
                 self._render_state(state)
                 self.list.selection_set(details.id)
                 self.list.see(details.id)
@@ -365,11 +371,11 @@ class HubBackupDialog:
                 self._show(_details_text(details))
                 self.status.set("Новая копия создана и проверена на сервере.")
             elif event in ("restored", "restore_status", "recovered"):
-                self._render_restore(payload)
+                self._render_restore(cast(HubRestoreStatus, payload))
             elif event == "restore_history":
-                self._show_restore_history(payload)
+                self._show_restore_history(cast(tuple[HubRestoreStatus, ...], payload))
             elif event == "error":
-                kind, error = payload
+                kind, error = cast(tuple[str, Exception], payload)
                 if kind not in ("restored", "restore_status", "restore_history", "recovered"):
                     self.state = None
                     self.verified = None

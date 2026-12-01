@@ -4,6 +4,12 @@
 
 from __future__ import annotations
 
+from typing import cast
+
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 import queue
 import threading
 import tkinter as tk
@@ -20,7 +26,7 @@ PROFILE_LABELS = {"default": "Основной Agent", "local": "Локальн�
 
 
 class ContainerActionSetupDialog:
-    def __init__(self, root, theme, options, on_closed, *, approved_manifest_sha256: str | tuple[str, ...] | None):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_manifest_sha256: str | tuple[str, ...] | None) -> None:
         self.root, self.theme, self.options, self.on_closed = root, theme, options, on_closed
         self.approved_manifest_sha256 = approved_manifest_sha256
         self.controller: ContainerActionSetupController | None = None
@@ -164,8 +170,9 @@ class ContainerActionSetupDialog:
             not self.state.transaction_pending
         self.profile_choice.configure(state="readonly" if not self.busy else "disabled")
         self.check_button.configure(state="normal" if ready else "disabled")
-        for control in (self.add_button,
-                        *(self.action_checks[action] for action in ACTIONS if action != "status")):
+        controls: tuple[ttk.Button | ttk.Checkbutton, ...] = (self.add_button,
+                        *(self.action_checks[action] for action in ACTIONS if action != "status"))
+        for control in controls:
             control.configure(state="normal" if editable else "disabled")
         self.action_checks["status"].configure(state="disabled")
         self.remove_button.configure(state="normal" if editable and self.allowed.selection() else "disabled")
@@ -180,7 +187,7 @@ class ContainerActionSetupDialog:
                                     self.state.transaction_pending else "disabled")
         self.close_button.configure(state="disabled" if self.busy else "normal")
 
-    def _profile_changed(self, *_args) -> None:
+    def _profile_changed(self, *_args: object) -> None:
         self.profile_description.configure(text=PROFILE_LABELS.get(self.profile.get(), ""))
         self.state = self.reviewed = self.reviewed_actions = None
         self.selected_actions.clear()
@@ -205,7 +212,7 @@ class ContainerActionSetupDialog:
                                         ", ".join(LABELS[action] for action in ACTIONS if action in actions)))
         self._controls()
 
-    def _catalog_selected(self, _event=None) -> None:
+    def _catalog_selected(self, _event: object=None) -> None:
         selection = self.catalog.selection()
         if selection:
             actions = self.selected_actions.get(selection[0], {"status"})
@@ -216,7 +223,7 @@ class ContainerActionSetupDialog:
                        f"ID образа: {item.image_id}\nСостояние: {item.state}")
         self._controls()
 
-    def _allowed_selected(self, _event=None) -> None:
+    def _allowed_selected(self, _event: object=None) -> None:
         selection = self.allowed.selection()
         if selection:
             self.catalog.selection_set(selection[0])
@@ -252,7 +259,7 @@ class ContainerActionSetupDialog:
         self._invalidate()
         self._render()
 
-    def _run(self, kind: str, operation) -> None:
+    def _run(self, kind: str, operation: Callable[[], object]) -> None:
         self.busy = True
         self._controls()
         def worker() -> None:
@@ -376,12 +383,15 @@ class ContainerActionSetupDialog:
                 continue
             self.busy = False
             if event == "checked":
-                if payload.profile == self.profile.get():
-                    self._render_state(payload)
+                checked = cast(ContainerActionState, payload)
+                if checked.profile == self.profile.get():
+                    self._render_state(checked)
             elif event == "planned":
-                state, selected = payload
+                state, selected = cast(tuple[ContainerActionState, dict[str, set[str]]], payload)
                 if state.profile == self.profile.get():
                     self.reviewed, self.reviewed_actions = state, selected
+                    if state.plan is None:
+                        raise InstallError("Сервер не подтвердил план контейнеров")
                     lines = [f"Agent: {PROFILE_LABELS[state.profile]}",
                              f"Путь разрешений: {state.plan[0]}",
                              f"Контейнеров: {len(selected)}",
@@ -394,7 +404,7 @@ class ContainerActionSetupDialog:
                     self.status.set("План проверен. Подтвердите включение.")
             elif event in ("armed", "disarmed", "cleared", "aborted"):
                 self.reviewed = self.reviewed_actions = None
-                self._render_state(payload)
+                self._render_state(cast(ContainerActionState, payload))
                 self.status.set("Изменение подтверждено сервером.")
             elif event == "error":
                 self.reviewed = self.reviewed_actions = None

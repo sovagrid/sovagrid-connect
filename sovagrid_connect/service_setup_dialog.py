@@ -4,6 +4,12 @@
 
 from __future__ import annotations
 
+from typing import cast
+
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 import queue
 import threading
 import tkinter as tk
@@ -19,7 +25,7 @@ PROFILE_LABELS = {"default": "Основной Agent", "local": "Локальн�
 
 
 class ServiceSetupDialog:
-    def __init__(self, root, theme, options, on_closed, *, approved_manifest_sha256: str | tuple[str, ...] | None):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_manifest_sha256: str | tuple[str, ...] | None) -> None:
         self.root, self.theme, self.options, self.on_closed = root, theme, options, on_closed
         self.approved_manifest_sha256 = approved_manifest_sha256
         self.controller: ServiceSetupController | None = None
@@ -138,8 +144,9 @@ class ServiceSetupDialog:
         ready = not self.busy and self.approved_manifest_sha256 is not None
         self.check_button.configure(state="normal" if ready else "disabled")
         self.profile_choice.configure(state="readonly" if not self.busy else "disabled")
-        for control in (self.unit_choice, self.add_button,
-                        *(self.action_checks[action] for action in ACTIONS if action != "status")):
+        controls: tuple[ttk.Combobox | ttk.Button | ttk.Checkbutton, ...] = (self.unit_choice, self.add_button,
+                        *(self.action_checks[action] for action in ACTIONS if action != "status"))
+        for control in controls:
             control.configure(state="normal" if ready and self.state is not None else "disabled")
         self.action_checks["status"].configure(state="disabled")
         self.remove_button.configure(state="normal" if ready and self.list.selection() else "disabled")
@@ -149,7 +156,7 @@ class ServiceSetupDialog:
                                      self.state.armed else "disabled")
         self.close_button.configure(state="disabled" if self.busy else "normal")
 
-    def _profile_changed(self, *_args) -> None:
+    def _profile_changed(self, *_args: object) -> None:
         self.profile_description.configure(text=PROFILE_LABELS.get(self.profile.get(), ""))
         self.state = self.reviewed = self.reviewed_units = None
         self.units.clear()
@@ -166,7 +173,7 @@ class ServiceSetupDialog:
                              values=(unit, ", ".join(LABELS[action] for action in ACTIONS if action in actions)))
         self._controls()
 
-    def _selected(self, _event=None) -> None:
+    def _selected(self, _event: object=None) -> None:
         selected = self.list.selection()
         if selected:
             name = selected[0]
@@ -207,7 +214,7 @@ class ServiceSetupDialog:
         self._invalidate()
         self._render_units()
 
-    def _run(self, kind: str, operation) -> None:
+    def _run(self, kind: str, operation: Callable[[], object]) -> None:
         self.busy = True
         self._controls()
         def worker() -> None:
@@ -290,12 +297,12 @@ class ServiceSetupDialog:
                 continue
             self.busy = False
             if event == "checked":
-                state, catalog = payload
+                state, catalog = cast(tuple[ServiceSetupState, tuple[str, ...]], payload)
                 if state.profile == self.profile.get():
                     self.unit_choice.configure(values=catalog)
                     self._render_state(state)
             elif event == "planned":
-                state, units = payload
+                state, units = cast(tuple[ServiceSetupState, dict[str, set[str]]], payload)
                 if state.profile == self.profile.get():
                     self.reviewed, self.reviewed_units = state, units
                     plan = state.plan or ()
@@ -310,7 +317,7 @@ class ServiceSetupDialog:
                     self.status.set("План проверен. Подтвердите включение.")
             elif event in ("armed", "disarmed"):
                 self.reviewed = self.reviewed_units = None
-                self._render_state(payload)
+                self._render_state(cast(ServiceSetupState, payload))
                 self.status.set("Изменение подтверждено сервером.")
             elif event == "error":
                 self.reviewed = self.reviewed_units = None

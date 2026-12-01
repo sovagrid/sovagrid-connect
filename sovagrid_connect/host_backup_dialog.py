@@ -4,6 +4,12 @@
 
 from __future__ import annotations
 
+from typing import cast
+
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 from datetime import datetime
 from pathlib import Path
 import queue
@@ -80,7 +86,7 @@ def _portable_text(pair: HostPortablePair) -> str:
 
 
 class HostBackupDialog:
-    def __init__(self, root, theme, options, on_closed, *, approved_manifest_sha256: str | tuple[str, ...] | None):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_manifest_sha256: str | tuple[str, ...] | None) -> None:
         self.root, self.theme, self.options, self.on_closed = root, theme, options, on_closed
         self.approved_manifest_sha256 = approved_manifest_sha256
         self.controller: HostBackupController | None = None
@@ -226,7 +232,7 @@ class HostBackupDialog:
         self.history_button.configure(state="normal" if ready else "disabled")
         self.close_button.configure(state="disabled" if self.busy else "normal")
 
-    def _selection_changed(self, _event=None) -> None:
+    def _selection_changed(self, _event: object=None) -> None:
         selected = self.list.selection()
         if self.verified is not None and (not selected or selected[0] != self.verified.id):
             self.verified = None
@@ -238,10 +244,10 @@ class HostBackupDialog:
             self._show(_plan_text(self.state.plan) if self.state is not None else "")
         self._controls()
 
-    def _run(self, kind: str, operation) -> None:
+    def _run(self, kind: str, operation: Callable[[], object]) -> None:
         self.busy = True
         self._controls()
-        def worker():
+        def worker() -> None:
             try:
                 self.events.put((kind, operation()))
             except Exception as exc:
@@ -270,7 +276,7 @@ class HostBackupDialog:
         self.portable_available = False
         self._show("")
         self.status.set("Сверяем установленный серверный пакет и список копий…")
-        def inspect():
+        def inspect() -> tuple[HostBackupState, bool]:
             controller = self._controller()
             return controller.inspect(), controller.portable_available()
         self._run("refreshed", inspect)
@@ -450,7 +456,7 @@ class HostBackupDialog:
                                 row.request_id))
         actions = ttk.Frame(body)
         actions.pack(fill="x")
-        def select():
+        def select() -> None:
             selected = tree.selection()
             if not selected:
                 return
@@ -505,14 +511,14 @@ class HostBackupDialog:
                 continue
             self.busy = False
             if event == "refreshed":
-                state, self.portable_available = payload
+                state, self.portable_available = cast(tuple[HostBackupState, bool], payload)
                 self._render_state(state)
             elif event == "verified":
-                self.verified = payload
-                self._show(_archive_text(payload))
+                self.verified = cast(HostArchive, payload)
+                self._show(_archive_text(self.verified))
                 self.status.set("Архив проверен на сервере. Секреты не показаны в приложении.")
             elif event == "created":
-                archive, state = payload
+                archive, state = cast(tuple[HostArchive, HostBackupState], payload)
                 self._render_state(state)
                 self.list.selection_set(archive.id)
                 self.list.see(archive.id)
@@ -521,7 +527,7 @@ class HostBackupDialog:
                 self.status.set("Полная копия создана и проверена на сервере.")
             elif event in ("started", "operation", "recovered", "portable_started"):
                 if event == "operation":
-                    mode, operation = payload
+                    mode, operation = cast(tuple[bool, HostBackupOperation], payload)
                     if self.portable_mode != mode:
                         self.portable_pair = None
                         self.exported_path = None
@@ -531,20 +537,20 @@ class HostBackupDialog:
                         # when the local marker now points to a newer job.
                         self.portable_available = True
                 else:
-                    operation = payload.operation if isinstance(payload, HostPortableOperation) else payload
+                    operation = payload.operation if isinstance(payload, HostPortableOperation) else cast(HostBackupOperation, payload)
                 self._render_operation(operation)
             elif event == "portable_verified":
-                self.portable_pair = payload
-                self._show(_portable_text(payload))
+                self.portable_pair = cast(HostPortablePair, payload)
+                self._show(_portable_text(self.portable_pair))
                 self.status.set("Архив, образы и квитанция проверены. Теперь можно сохранить их на устройстве.")
             elif event == "portable_exported":
-                self.exported_path = payload
+                self.exported_path = cast(Path, payload)
                 self.status.set("Переносимая копия сохранена: " + str(payload))
                 self._show("Проверенная переносимая копия сохранена в закрытой папке:\n" + str(payload))
             elif event == "history":
-                self._show_history(payload)
+                self._show_history(cast(tuple[HostBackupOperation, ...], payload))
             elif event == "error":
-                kind, error = payload
+                kind, error = cast(tuple[str, Exception], payload)
                 if kind not in ("started", "operation", "recovered", "history",
                                 "portable_started", "portable_verified", "portable_exported"):
                     self.state = self.verified = None

@@ -4,7 +4,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 from datetime import datetime, timezone
+from typing import cast
 import queue
 import threading
 import tkinter as tk
@@ -16,8 +21,8 @@ from .release_feed import ReleaseFeedController, ReleaseFeedState, approved_mani
 
 
 class ReleaseFeedDialog:
-    def __init__(self, root, theme, options, on_closed, *,
-                 approved_manifest_sha256: str | tuple[str, ...] | None):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *,
+                 approved_manifest_sha256: str | tuple[str, ...] | None) -> None:
         self.root, self.theme, self.options, self.on_closed = root, theme, options, on_closed
         self.approved_manifest_sha256s = approved_manifests(approved_manifest_sha256)
         self.controller: ReleaseFeedController | None = None
@@ -105,12 +110,12 @@ class ReleaseFeedDialog:
                       state.manifest_sha256 in self.approved_manifest_sha256s)
         self.check_button.configure(state=("disabled" if self.busy or
                                            not self.approved_manifest_sha256s else "normal"))
-        self.key_selector.configure(state=("readonly" if can_change and
+        self.key_selector.configure(state=("readonly" if can_change and state is not None and
                                            not state.enabled and keys else "disabled"))
-        self.enable_button.configure(state=("normal" if can_change and
+        self.enable_button.configure(state=("normal" if can_change and state is not None and
                                             not state.enabled and state.units_verified and
                                             self.key_value.get() in keys else "disabled"))
-        self.disable_button.configure(state=("normal" if can_change and state.enabled else
+        self.disable_button.configure(state=("normal" if can_change and state is not None and state.enabled else
                                              "disabled"))
 
     def _render(self, state: ReleaseFeedState) -> None:
@@ -239,7 +244,7 @@ class ReleaseFeedDialog:
                     self._controls()
             elif event == "mutated":
                 self.busy = False
-                action, result = payload
+                action, result = cast(tuple[str, ReleaseFeedState], payload)
                 if action in ("enable", "disable") and isinstance(result, ReleaseFeedState):
                     self._render(result)
                     self.status.set("Канал включён и повторно проверен." if action == "enable" else

@@ -3,7 +3,14 @@
 """Reviewable, resumable GUI for attaching another Linux server to a Hub."""
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from typing import cast
+from .theme import ThemeManager
+from .core import Tunnel
+from .enrollment_records import EnrollmentRecord, EnrollmentReview, EnrollmentCleanup
+
 from dataclasses import asdict
+from functools import partial
 import ipaddress
 from pathlib import Path
 import queue
@@ -24,7 +31,7 @@ PHASE_LABELS = {"prepared": "подготовка", "transport_ready": "связ
                 "registered": "ожидаем измерение", "active": "подключён"}
 
 
-def friendly_error(error):
+def friendly_error(error: Exception) -> str:
     # Fixed exception families never contain SSH stderr, response bodies,
     # credentials or source content. Never queue an exception/traceback.
     if isinstance(error, (EnrollmentError, EnrollmentAPIError, EnrollmentJournalError,
@@ -34,24 +41,24 @@ def friendly_error(error):
 
 
 class EnrollmentDialog:
-    def __init__(self, root, theme, tunnel, on_closed, *, journal=None,
-                 controller_factory=AgentEnrollment):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, tunnel: Tunnel, on_closed: Callable[[], None], *, journal: EnrollmentJournal | None=None,
+                 controller_factory: Callable[..., AgentEnrollment]=AgentEnrollment) -> None:
         self.root, self.theme, self.tunnel, self.on_closed = root, theme, tunnel, on_closed
         self.journal = journal if journal is not None else EnrollmentJournal()
         self.controller_factory = controller_factory
-        self.controller = None
+        self.controller: AgentEnrollment | None = None
         self.busy = False
         self.closed = False
         self.close_requested = False
         self.cleanup_requested = False
         self.reviewed = False
-        self.events = queue.SimpleQueue()
+        self.events: queue.SimpleQueue[tuple[int, str, object]] = queue.SimpleQueue()
         self.generation = 0
-        self.progress_binding = None
-        self.records = {}
+        self.progress_binding: dict[str, int] | None = None
+        self.records: dict[str, EnrollmentRecord] = {}
         self.fields = {}
         self.entries = {}
-        self.input_controls = []
+        self.input_controls: list[ttk.Button | ttk.Entry | ttk.Combobox] = []
         self.selection = tk.StringVar(value="Новая установка")
         self.status = tk.StringVar(value="Выберите новый сервер или продолжите сохранённую установку.")
         self.window = tk.Toplevel(root)
@@ -126,7 +133,7 @@ class EnrollmentDialog:
             self.entries[key] = entry
             self.input_controls.append(entry)
             if key in ("identity", "jump_identity", "bundle"):
-                button = ttk.Button(body, text="Выбрать…", command=lambda selected=key: self._choose(selected))
+                button = ttk.Button(body, text="Выбрать…", command=partial(self._choose, key))
                 button.grid(row=row, column=2, padx=(8, 0), pady=3)
                 self.input_controls.append(button)
         row = 5 + len(definitions)
@@ -150,7 +157,7 @@ class EnrollmentDialog:
         self.cleanup_button.pack(side="left")
         self.close_button = ttk.Button(controls, text="Закрыть", command=self.close)
         self.close_button.pack(side="right", padx=(8, 0))
-        self.catalog = None
+        self.catalog: OpenSSHProfiles | None = None
         self._load_profiles(Path.home() / ".ssh" / "config", quiet=True)
         self._load_records()
         for key, value in self.fields.items():
@@ -161,30 +168,30 @@ class EnrollmentDialog:
         self.window.after(100, self.pump)
 
     @staticmethod
-    def _hub_ip(host):
+    def _hub_ip(host: str) -> str:
         try:
             value = ipaddress.ip_address(host)
             return str(value) if not value.is_loopback and not value.is_unspecified else ""
         except ValueError:
             return ""
 
-    def _scroll(self, event):
+    def _scroll(self, event: tk.Event[tk.Misc]) -> None:
         if event.delta:
             self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
-    def _edited(self, *_args):
+    def _edited(self, *_args: object) -> None:
         if not self.busy and self.reviewed:
             self.reviewed = False
             self.apply_button.configure(state="disabled")
             self.status.set("Поля изменены. Повторите проверку перед установкой.")
 
-    def _show(self, text):
+    def _show(self, text: str) -> None:
         self.preview.configure(state="normal")
         self.preview.delete("1.0", "end")
         self.preview.insert("1.0", text)
         self.preview.configure(state="disabled")
 
-    def _choose(self, key):
+    def _choose(self, key: str) -> None:
         if self.busy:
             return
         selected = filedialog.askopenfilename(parent=self.window, title="Выберите серверный пакет" if key == "bundle"
@@ -192,14 +199,14 @@ class EnrollmentDialog:
         if selected:
             self.fields[key].set(selected)
 
-    def _profile_file(self):
+    def _profile_file(self) -> None:
         if self.busy:
             return
         selected = filedialog.askopenfilename(parent=self.window, title="Выберите SSH config")
         if selected:
             self._load_profiles(Path(selected))
 
-    def _load_profiles(self, path, quiet=False):
+    def _load_profiles(self, path: Path, quiet: bool=False) -> None:
         self.catalog = None
         self.profile.set("")
         self.profile_choice.configure(values=())
@@ -211,7 +218,7 @@ class EnrollmentDialog:
             if not quiet:
                 self.status.set(str(error))
 
-    def _import_profile(self, _event=None):
+    def _import_profile(self, _event: object=None) -> None:
         if self.busy or self.catalog is None or self.selection.get() != "Новая установка":
             return
         profile = self.catalog.profile(self.profile.get(), allow_chain=False)
@@ -227,17 +234,17 @@ class EnrollmentDialog:
         if not self.fields["name"].get():
             self.fields["name"].set(profile.alias)
 
-    def _load_records(self):
+    def _load_records(self) -> None:
         try:
-            records = self.journal.list()
+            records = [item for item in self.journal.list() if item is not None]
             self.records = {f"{item['name']} · {item['target_connection']['host']} · "
-                            f"{PHASE_LABELS[item['phase']]} · {item['request_id'][:8]}": item for item in records}
+                            f"{PHASE_LABELS[item['phase']]} · {item['request_id'][:8]}": item for item in records if item is not None}
         except EnrollmentJournalError as error:
             self.records = {}
             self.status.set(str(error))
         self.record_choice.configure(values=("Новая установка", *self.records))
 
-    def _select_record(self, _event=None):
+    def _select_record(self, _event: object=None) -> None:
         if self.busy:
             return
         self.reviewed = False
@@ -250,7 +257,7 @@ class EnrollmentDialog:
                     self.fields[key].set("" if value is None else str(value))
             self.fields["name"].set(selected["name"])
             for key in ("host", "port"):
-                self.fields["hub_" + key].set(str(selected["hub_endpoint"][key]))
+                self.fields["hub_" + key].set(str(cast(Mapping[str, object], selected["hub_endpoint"])[key]))
             self.fields["agent_port"].set(str(selected["hub_endpoint"]["local_port"]))
             self.fields["bundle"].set(selected["bundle"]["path"])
             self._show(f"Сохранена установка: {selected['name']}\nСтадия: {PHASE_LABELS[selected['phase']]}\n"
@@ -259,7 +266,7 @@ class EnrollmentDialog:
             self._show("")
         self._controls()
 
-    def _controls(self):
+    def _controls(self) -> None:
         saved = self.selection.get() in self.records
         frozen = {"name", "host", "user", "port", "jump_host", "jump_user", "jump_port",
                   "host_key_alias", "jump_host_key_alias", "hub_host", "hub_port", "agent_port"}
@@ -278,14 +285,14 @@ class EnrollmentDialog:
         self.cleanup_button.configure(state="normal" if can_clean and not self.close_requested else "disabled")
         self.close_button.configure(text="Остановить и закрыть" if self.busy else "Закрыть")
 
-    def _start(self, action, function):
+    def _start(self, action: str, function: Callable[[], object]) -> None:
         self.busy = True
         self.generation += 1
         generation = self.generation
         if self.progress_binding is not None and self.controller is not None:
             self.progress_binding["generation"] = generation
         self._controls()
-        def worker():
+        def worker() -> None:
             try:
                 result = function()
             except Exception as error:
@@ -294,7 +301,7 @@ class EnrollmentDialog:
                 self.events.put((generation, "done", (action, result)))
         threading.Thread(target=worker, daemon=True, name="sovagrid-agent-enrollment").start()
 
-    def check(self):
+    def check(self) -> None:
         if self.busy:
             return
         credentials = {"username": self.fields["username"].get().strip(), "password": self.fields["password"].get()}
@@ -308,13 +315,22 @@ class EnrollmentDialog:
                     jump_port=int(values["jump_port"]), identity=values["identity"] or None,
                     jump_identity=values["jump_identity"] or None, host_key_alias=values["host_key_alias"] or None,
                     jump_host_key_alias=values["jump_host_key_alias"] or None).validated()
-                arguments = dict(target_options=options, name=values["name"], bundle=values["bundle"],
-                    hub_host=values["hub_host"], hub_port=int(values["hub_port"]), local_port=int(values["agent_port"]))
+                hub_port, agent_port = int(values["hub_port"]), int(values["agent_port"])
+                def prepare_new(controller: AgentEnrollment) -> EnrollmentReview:
+                    return controller.prepare(
+                        target_options=options, name=values["name"], bundle=values["bundle"],
+                        hub_host=values["hub_host"], hub_port=hub_port, local_port=agent_port, credentials=credentials)
+                perform: Callable[[AgentEnrollment], EnrollmentReview] = prepare_new
             else:
-                arguments = dict(request_id=selected["request_id"],
-                    target_identity=self.fields["identity"].get().strip() or None,
-                    jump_identity=self.fields["jump_identity"].get().strip() or None,
-                    bundle_path=self.fields["bundle"].get().strip())
+                request_id = selected["request_id"]
+                identity = self.fields["identity"].get().strip() or None
+                jump_identity = self.fields["jump_identity"].get().strip() or None
+                bundle = self.fields["bundle"].get().strip()
+                def resume_saved(controller: AgentEnrollment) -> EnrollmentReview:
+                    return controller.resume(
+                        request_id, target_identity=identity, jump_identity=jump_identity,
+                        bundle_path=bundle, credentials=credentials)
+                perform = resume_saved
         except (ValueError, OSError):
             credentials.clear()
             self.status.set("Проверьте адреса, пользователей, SSH-ключи и номера портов.")
@@ -332,29 +348,32 @@ class EnrollmentDialog:
         controller = self.controller
         self.reviewed = False
         self.status.set("Проверяем соединения и права. Ответьте на запросы SSH…")
-        def run():
+        def run() -> object:
             try:
                 if previous is not None:
                     previous.close()
-                return (controller.resume if selected else controller.prepare)(**arguments, credentials=credentials)
+                return perform(controller)
             finally:
                 credentials.clear()
         self._start("check", run)
 
-    def apply(self):
+    def apply(self) -> None:
         if self.busy or not self.reviewed or self.controller is None:
             return
         self.reviewed = False
         self.status.set("Подключаем сервер. Можно остановить мастер; результат останется доступен для проверки.")
         self._start("apply", self.controller.apply)
 
-    def request_cleanup(self):
+    def request_cleanup(self) -> None:
         selected = self.records.get(self.selection.get())
         if (self.controller is None or self.controller.record is None or self.close_requested or selected is None
                 or selected["request_id"] != self.controller.record["request_id"]):
             return
         controller = self.controller
-        request_id = controller.record["request_id"]
+        record = controller.record
+        if record is None:
+            return
+        request_id = record["request_id"]
         if not messagebox.askyesno("Очистить незавершённую установку",
                 "Мастер проверит обе машины и удалит только принадлежащую ему незавершённую установку. "
                 "Если Agent уже прислал первое измерение, подключённый сервер будет сохранён. Продолжить?",
@@ -376,11 +395,12 @@ class EnrollmentDialog:
         else:
             self._cleanup()
 
-    def _cleanup(self):
+    def _cleanup(self) -> None:
         self.cleanup_requested = False
-        self._start("cleanup", self.controller.cleanup)
+        if self.controller is not None:
+            self._start("cleanup", self.controller.cleanup)
 
-    def close(self):
+    def close(self) -> None:
         if self.closed:
             return
         self.close_requested = True
@@ -393,7 +413,7 @@ class EnrollmentDialog:
             return
         self._finish()
 
-    def _finish(self):
+    def _finish(self) -> None:
         if self.controller is not None:
             controller, self.controller = self.controller, None
             self._start("logout", controller.close)
@@ -403,7 +423,7 @@ class EnrollmentDialog:
         self.window.destroy()
         self.on_closed()
 
-    def pump(self):
+    def pump(self) -> None:
         if self.closed:
             return
         while not self.events.empty():
@@ -412,31 +432,32 @@ class EnrollmentDialog:
                 continue
             if kind == "progress":
                 if not self.close_requested:
-                    self.status.set(value)
+                    self.status.set(cast(str, value))
                 continue
             self.busy = False
-            action, result = value
+            action, result = cast(tuple[str, object], value)
             if action == "logout":
                 self._finish()
                 return
             if kind == "error":
                 self.reviewed = False
-                self.status.set(result + " Нажмите «Проверить серверы», чтобы продолжить или очистить установку.")
+                self.status.set(cast(str, result) + " Нажмите «Проверить серверы», чтобы продолжить или очистить установку.")
                 # The controller owns the last durable request, even if its
                 # initial staging/preview failed before producing a preview.
                 self._load_records()
                 self._select_current()
             elif action == "check":
-                record = result["record"]
+                checked = cast(EnrollmentReview, result)
+                record = checked["record"]
                 self._load_records()
                 self._select_current()
                 self.reviewed = not record["cleanup_required"] and record["phase"] != "active"
-                platform = result["platform"]
+                platform = checked["platform"]
                 self._show(f"{record['name']} · {record['target_connection']['user']}@"
                     f"{record['target_connection']['host']}:{record['target_connection']['port']}\n"
                     f"{platform_label(platform)} · Python {platform['python_version']}\n"
                     f"Hub: {record['hub_endpoint']['host']}:{record['hub_endpoint']['port']}\n"
-                    f"SSH-отпечаток Hub: {result['hub_fingerprint']}\nSHA-256 пакета: {record['bundle']['sha256']}\n"
+                    f"SSH-отпечаток Hub: {checked['hub_fingerprint']}\nSHA-256 пакета: {record['bundle']['sha256']}\n"
                     "Будут настроены отдельный Agent, служба постоянного SSH-соединения и ограниченный доступ на Hub. "
                     "Метрики и проверки работают без открытого порта на новом сервере.")
                 if record["phase"] == "active":
@@ -451,12 +472,12 @@ class EnrollmentDialog:
                 self._load_records()
                 self._select_current()
                 self.status.set("Сервер подключён и прислал измерение. Откройте панель, чтобы увидеть мониторинг."
-                    + (" Временный пакет ещё требует очистки." if result["cleanup_required"] else ""))
+                    + (" Временный пакет ещё требует очистки." if cast(EnrollmentRecord, result)["cleanup_required"] else ""))
             elif action == "cleanup":
                 self.reviewed = False
                 self._load_records()
                 self._select_current()
-                self.status.set("Agent уже подключён; работающий сервер сохранён." if result["active"]
+                self.status.set("Agent уже подключён; работающий сервер сохранён." if cast(EnrollmentCleanup, result)["active"]
                                 else "Незавершённая установка очищена. Можно начать новую.")
             if self.close_requested:
                 self._finish()
@@ -471,7 +492,7 @@ class EnrollmentDialog:
             self._controls()
         self.window.after(100, self.pump)
 
-    def _select_current(self):
+    def _select_current(self) -> None:
         identifier = self.controller.record["request_id"] if self.controller is not None and self.controller.record is not None else None
         choice = next((label for label, record in self.records.items() if record["request_id"] == identifier), "Новая установка")
         self.selection.set(choice)

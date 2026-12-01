@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from dataclasses import dataclass
 import json
 import re
@@ -63,7 +65,7 @@ def _units(value: object) -> tuple[tuple[str, tuple[str, ...]], ...]:
     return tuple(sorted(result))
 
 
-def policy_bytes(units: dict[str, set[str] | tuple[str, ...]]) -> bytes:
+def policy_bytes(units: Mapping[str, set[str] | tuple[str, ...]]) -> bytes:
     if not isinstance(units, dict) or not 1 <= len(units) <= 16:
         raise InstallError("Добавьте от одной до шестнадцати служб")
     validated = {}
@@ -197,12 +199,12 @@ class ServiceSetupController(ApprovedManifestMixin):
         self._source(profile)
         return self._state(profile, self._command(profile, "preview"), planned=False)
 
-    def plan(self, profile: str, units: dict[str, set[str] | tuple[str, ...]]) -> ServiceSetupState:
+    def plan(self, profile: str, units: Mapping[str, set[str] | tuple[str, ...]]) -> ServiceSetupState:
         raw = policy_bytes(units)
         self._source(profile)
         return self._state(profile, self._command(profile, "preview", policy=raw), planned=True)
 
-    def arm(self, reviewed: ServiceSetupState, units: dict[str, set[str] | tuple[str, ...]]) -> ServiceSetupState:
+    def arm(self, reviewed: ServiceSetupState, units: Mapping[str, set[str] | tuple[str, ...]]) -> ServiceSetupState:
         if (reviewed.options != self.options or reviewed.manifest_sha256 != self.approved_manifest_sha256 or
                 reviewed.profile not in PROFILES or reviewed.plan is None):
             raise InstallError("Сначала проверьте план разрешений служб")

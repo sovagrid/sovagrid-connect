@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import base64
 import binascii
 from dataclasses import dataclass, replace
@@ -120,7 +122,7 @@ def _policy(raw: bytes) -> tuple[tuple[str, str, str, tuple[str, ...]], ...]:
 
 
 def policy_bytes(candidates: tuple[ContainerCandidate, ...],
-                 actions_by_id: dict[str, set[str] | tuple[str, ...]]) -> bytes:
+                 actions_by_id: Mapping[str, set[str] | tuple[str, ...]]) -> bytes:
     if not isinstance(actions_by_id, dict) or not 1 <= len(actions_by_id) <= 16:
         raise InstallError("Добавьте от одного до шестнадцати контейнеров")
     available = {item.ident: item for item in candidates}
@@ -265,7 +267,7 @@ class ContainerActionSetupController(ApprovedManifestMixin):
         self.progress("Проверяем установленный Agent и безопасные Docker-контейнеры…")
         return self._state(profile, self._command(profile, "inspect"))
 
-    def plan(self, profile: str, selected: dict[str, set[str] | tuple[str, ...]]) -> ContainerActionState:
+    def plan(self, profile: str, selected: Mapping[str, set[str] | tuple[str, ...]]) -> ContainerActionState:
         baseline = self.inspect(profile)
         if baseline.catalog_status != "ok":
             raise InstallError("Docker недоступен для проверки контейнеров. Настройки не изменены.")
@@ -275,7 +277,7 @@ class ContainerActionSetupController(ApprovedManifestMixin):
         return self._state(profile, self._command(profile, "preview", policy=policy), planned=True)
 
     def arm(self, reviewed: ContainerActionState,
-            selected: dict[str, set[str] | tuple[str, ...]]) -> ContainerActionState:
+            selected: Mapping[str, set[str] | tuple[str, ...]]) -> ContainerActionState:
         if (reviewed.options != self.options or
                 reviewed.manifest_sha256 != self.approved_manifest_sha256 or
                 reviewed.profile not in PROFILES or reviewed.plan is None):

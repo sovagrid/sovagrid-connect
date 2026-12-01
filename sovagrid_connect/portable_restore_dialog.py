@@ -3,6 +3,10 @@
 """Restore a portable backup onto a clean SSH target without shell commands."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 from datetime import datetime, timezone
 from copy import deepcopy
 from pathlib import Path
@@ -38,7 +42,7 @@ BLOCKERS = {
 }
 
 
-def review_text(reply, record, options):
+def review_text(reply, record, options: ConnectionOptions) -> str:
     lines = [f"Цель: {options.user}@{options.host}:{options.port}",
              f"Копия: {record['request']['archive_id']}",
              f"Операция: {record['operation_id']}",
@@ -71,8 +75,8 @@ def review_text(reply, record, options):
 
 
 class PortableRestoreDialog:
-    def __init__(self, root, theme, options, on_closed, *, on_ready=None,
-                 controller_factory=PortableRestoreController, store=None, bundle_loader=cached_published_server_bundle):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, on_ready: Callable[[], None] | None=None,
+                 controller_factory: Callable[..., PortableRestoreController]=PortableRestoreController, store: RestoreRecordStore | None=None, bundle_loader: Callable[..., Path]=cached_published_server_bundle) -> None:
         self.root, self.options, self.on_closed, self.on_ready = root, options, on_closed, on_ready
         self.factory, self.bundle_loader = controller_factory, bundle_loader
         self.store = store or RestoreRecordStore.default()
@@ -140,7 +144,7 @@ class PortableRestoreDialog:
         self.controls()
         self.timer = self.window.after(100, self.pump)
 
-    def reload_history(self):
+    def reload_history(self) -> None:
         try:
             self.history = {}
             for record in self.store.for_target(self.options):
@@ -150,7 +154,7 @@ class PortableRestoreDialog:
         except (InstallError, OSError) as exc:
             self.status.set(str(exc))
 
-    def select_saved(self, _event=None):
+    def select_saved(self, _event: object=None) -> None:
         if self.controller:
             self.controller.cancel()
             self.controller = None
@@ -162,7 +166,7 @@ class PortableRestoreDialog:
         self.show("")
         self.controls()
 
-    def choose_folder(self):
+    def choose_folder(self) -> None:
         selected = filedialog.askdirectory(title="Папка переносимой копии SovaGrid", parent=self.window,
                                           mustexist=True)
         if selected:
@@ -176,13 +180,13 @@ class PortableRestoreDialog:
             self.show("")
             self.controls()
 
-    def show(self, text):
+    def show(self, text: str) -> None:
         self.details.configure(state="normal")
         self.details.delete("1.0", "end")
         self.details.insert("1.0", text)
         self.details.configure(state="disabled")
 
-    def controls(self):
+    def controls(self) -> None:
         idle = not self.busy
         state = self.reply or {}
         active = state.get("worker_active") is True
@@ -201,7 +205,7 @@ class PortableRestoreDialog:
         self.choose_button.configure(state="normal" if idle and not active else "disabled")
         self.saved.configure(state="readonly" if idle else "disabled")
 
-    def run(self, task):
+    def run(self, task) -> None:
         if self.busy or self.closed:
             return
         self.busy = True
@@ -213,7 +217,7 @@ class PortableRestoreDialog:
                                            progress=lambda message: self.events.put(("progress", message)))
         self.controls()
 
-        def worker():
+        def worker() -> None:
             try:
                 self.events.put(("result", task(self.controller)))
             except (InstallError, OSError, ValueError) as exc:
@@ -224,7 +228,7 @@ class PortableRestoreDialog:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def prepare(self):
+    def prepare(self) -> None:
         if self.busy or not self.folder.get():
             return
         if self.record and self.reply and self.reply.get("registered") is True:
@@ -247,12 +251,12 @@ class PortableRestoreDialog:
 
         self.run(task)
 
-    def check(self):
+    def check(self) -> None:
         if self.record:
             saved = self.record
             self.run(lambda controller: (saved, controller.action(saved, "operation-status")))
 
-    def apply(self):
+    def apply(self) -> None:
         if not self.record or not self.reply or self.reply.get("apply_available") is not True:
             return
         saved, reviewed = deepcopy(self.record), deepcopy(self.reply)
@@ -268,7 +272,7 @@ class PortableRestoreDialog:
             return
         self.run(lambda controller: (saved, controller.action(saved, "start", apply_review_sha256=digest)))
 
-    def recover(self):
+    def recover(self) -> None:
         saved = deepcopy(self.record)
         if saved and messagebox.askyesno("Проверить безопасный откат",
                 "Исполнитель проверит сохранённую операцию и попробует завершить её откат. "
@@ -276,7 +280,7 @@ class PortableRestoreDialog:
                 parent=self.window):
             self.run(lambda controller: (saved, controller.action(saved, "recover")))
 
-    def retry(self):
+    def retry(self) -> None:
         if not self.record or not self.reply or self.reply.get("retry_available") is not True:
             return
         saved, reviewed = deepcopy(self.record), deepcopy(self.reply)
@@ -291,7 +295,7 @@ class PortableRestoreDialog:
                 return
             self.run(lambda controller: (saved, controller.action(saved, "retry", terminal_sha256=terminal)))
 
-    def pump(self):
+    def pump(self) -> None:
         if self.closed:
             return
         while not self.events.empty():
@@ -322,13 +326,13 @@ class PortableRestoreDialog:
             self.check()
         self.timer = self.window.after(100, self.pump)
 
-    def open_panel(self):
+    def open_panel(self) -> None:
         if self.reply and self.reply.get("phase") == "committed" and self.on_ready:
             ready = self.on_ready
             self.close()
             self.root.after(0, ready)
 
-    def close(self):
+    def close(self) -> None:
         if self.closed:
             return
         self.closed = True

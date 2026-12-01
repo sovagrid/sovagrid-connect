@@ -983,7 +983,8 @@ class Launcher:
     def _options(self, *, allow_chain: bool = True) -> ConnectionOptions:
         if not allow_chain and len(self.ssh_hops) > 1:
             raise ValueError("Эта операция поддерживает прямой маршрут или один SSH-переход.")
-        value = lambda key: self.values[key].get().strip()
+        def value(key: str) -> str:
+            return self.values[key].get().strip()
         target = ConnectionOptions(
             host=value("host"),
             user=value("user"),

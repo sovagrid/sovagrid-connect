@@ -3,6 +3,12 @@
 """Review public HTTPS settings and apply them without terminal input."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import cast
+from .theme import ThemeManager
+from .core import ConnectionOptions
+from .public_web_types import PublicWebConfig, PublicWebReply
+
 import queue
 import threading
 import tkinter as tk
@@ -23,14 +29,16 @@ ROOT_LABELS = {value: label for label, value in ROOT_CHOICES.items()}
 
 
 class PublicWebDialog:
-    def __init__(self, root, theme, options, on_closed, *, rpc_factory=PublicWebRPC):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, rpc_factory: Callable[..., PublicWebRPC]=PublicWebRPC) -> None:
         self.options, self.on_closed, self.rpc_factory = options, on_closed, rpc_factory
-        self.rpc = self.progress_binding = None
-        self.current = self.preview = None
-        self.confirmed_url = None
+        self.rpc: PublicWebRPC | None = None
+        self.progress_binding: dict[str, int] | None = None
+        self.current: PublicWebReply | None = None
+        self.preview: PublicWebReply | None = None
+        self.confirmed_url: str | None = None
         self.generation = 0
         self.busy = self.closed = self.close_requested = False
-        self.events = queue.SimpleQueue()
+        self.events: queue.SimpleQueue[tuple[int, str, object]] = queue.SimpleQueue()
         self.window = tk.Toplevel(root)
         self.window.title("Публичный HTTPS · SovaGrid Connect")
         self.window.transient(root)
@@ -52,7 +60,7 @@ class PublicWebDialog:
         body.columnconfigure(0, weight=1)
         item = canvas.create_window((0, 0), window=body, anchor="nw")
         body.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
-        def resize(event):
+        def resize(event: tk.Event[tk.Misc]) -> None:
             canvas.itemconfigure(item, width=event.width)
             for child in body.winfo_children():
                 if isinstance(child, ttk.Label):
@@ -121,16 +129,16 @@ class PublicWebDialog:
         self.root_behavior.trace_add("write", self._edited)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.grab_set()
-        self._pump_after = self.window.after(100, self.pump)
-        self._refresh_after = self.window.after(0, self._initial_refresh)
+        self._pump_after: str | None = self.window.after(100, self.pump)
+        self._refresh_after: str | None = self.window.after(0, self._initial_refresh)
 
-    def _show(self, text):
+    def _show(self, text: str) -> None:
         self.details.configure(state="normal")
         self.details.delete("1.0", "end")
         self.details.insert("1.0", text)
         self.details.configure(state="disabled")
 
-    def _controls(self):
+    def _controls(self) -> None:
         available = not self.busy and not self.close_requested
         self.address_entry.configure(state="normal" if available else "disabled")
         self.path_entry.configure(state="normal" if available else "disabled")
@@ -143,7 +151,7 @@ class PublicWebDialog:
         self.close_button.configure(state="disabled" if self.close_requested else "normal",
                                     text="Остановить и закрыть" if self.busy else "Закрыть")
 
-    def _edited(self, *_args):
+    def _edited(self, *_args: object) -> None:
         if self.busy or self.closed or self.close_requested:
             return
         self.preview = None
@@ -151,19 +159,21 @@ class PublicWebDialog:
         self._show("")
         self._controls()
 
-    def _fresh_rpc(self):
+    def _fresh_rpc(self) -> None:
         binding = {"generation": self.generation + 1}
         self.rpc = self.rpc_factory(self.options,
             progress=lambda text: self.events.put((binding["generation"], "progress", text)))
         self.progress_binding = binding
 
-    def _start(self, action, function):
+    def _start(self, action: str, function: Callable[[], object]) -> None:
         self.busy = True
         self.generation += 1
         generation = self.generation
+        if self.progress_binding is None:
+            raise PublicWebError("INVALID_REQUEST")
         self.progress_binding["generation"] = generation
         self._controls()
-        def worker():
+        def worker() -> None:
             try:
                 result = function()
             except Exception as error:
@@ -173,7 +183,7 @@ class PublicWebDialog:
                 self.events.put((generation, "done", (action, result)))
         threading.Thread(target=worker, daemon=True, name="sovagrid-public-web").start()
 
-    def _begin_read(self, *, config=None):
+    def _begin_read(self, *, config: PublicWebConfig | None = None) -> None:
         if self.busy or self.closed or self.close_requested:
             return
         try:
@@ -186,7 +196,9 @@ class PublicWebDialog:
         self._show("")
         self.status.set("Подключаемся по SSH. Ответьте на запросы доступа в отдельных окнах…")
         rpc, generation = self.rpc, self.generation + 1
-        def run():
+        if rpc is None:
+            raise PublicWebError("INVALID_REQUEST")
+        def run() -> object:
             state = rpc.status()
             if config is None:
                 return state
@@ -194,21 +206,21 @@ class PublicWebDialog:
             return rpc.preview(config)
         self._start("check" if config is not None else "status", run)
 
-    def _initial_refresh(self):
+    def _initial_refresh(self) -> None:
         self._refresh_after = None
         self.refresh()
 
-    def refresh(self):
+    def refresh(self) -> None:
         self._begin_read()
 
-    def _config(self):
+    def _config(self) -> PublicWebConfig:
         behavior = ROOT_CHOICES.get(self.root_behavior.get())
         if behavior is None:
             raise PublicWebError("INVALID_REQUEST")
         return config_for_address(self.address.get(), panel_path=self.panel_path.get(),
                                   root_behavior=behavior)
 
-    def check(self):
+    def check(self) -> None:
         if self.busy or self.closed or self.close_requested:
             return
         try:
@@ -221,10 +233,12 @@ class PublicWebDialog:
         self.address.set(config["address"])
         self._begin_read(config=config)
 
-    def apply(self):
+    def apply(self) -> None:
         if self.busy or self.closed or self.close_requested or self.preview is None:
             return
         preview, rpc, generation = self.preview, self.rpc, self.generation
+        if rpc is None:
+            return
         try:
             if self._config() != validate_config(preview["config"]):
                 self._edited()
@@ -233,7 +247,7 @@ class PublicWebDialog:
             self._edited()
             return
         if not messagebox.askyesno("Включить публичный HTTPS",
-                f"Открыть панель по адресу {public_panel_url(preview['config'])}?\n\n"
+                f"Открыть панель по адресу {public_panel_url(validate_config(preview['config']))}?\n\n"
                 "SovaGrid опубликует Web на портах 80 и 443 и запросит доверенный сертификат. "
                 "Для входа нужен доступ SSH или учётная запись панели.", parent=self.window):
             return
@@ -250,16 +264,18 @@ class PublicWebDialog:
         self.current = self.preview = self.confirmed_url = None
         self.state_label.set("Применяем настройки. Текущее состояние ещё не подтверждено.")
         self.status.set("Включаем HTTPS. Сертификат и публичный адрес будут проверены перед сообщением об успехе…")
-        self._start("apply", lambda: rpc.apply(preview["config"],
+        self._start("apply", lambda: rpc.apply(validate_config(preview["config"]),
             expected_state_sha256=preview["expected_state_sha256"], source_manifest_sha256=preview["source_manifest_sha256"]))
 
-    def disable(self):
+    def disable(self) -> None:
         if (self.busy or self.closed or self.close_requested or self.current is None
                 or not self.current["enabled"]):
             return
         current, rpc, generation = self.current, self.rpc, self.generation
+        if rpc is None:
+            return
         if not messagebox.askyesno("Отключить публичный HTTPS",
-                f"Отключить публичный адрес {public_url(current['config'])}?\n\n"
+                f"Отключить публичный адрес {public_url(validate_config(current['config'], allow_staging=True))}?\n\n"
                 "Панель по этой ссылке перестанет открываться. Вход через существующее SSH-подключение останется доступен.",
                 parent=self.window):
             return
@@ -271,34 +287,35 @@ class PublicWebDialog:
         self.status.set("Применяем отключение и проверяем локальный доступ…")
         self._start("disable", lambda: rpc.disable(expected_state_sha256=current["expected_state_sha256"]))
 
-    def _accept_state(self, state):
+    def _accept_state(self, state: PublicWebReply) -> None:
         self.current = state
         if state["enabled"]:
-            if state["config"]["acme_environment"] == "staging":
-                self.state_label.set("Настроен тестовый адрес: " + public_panel_url(state["config"])
+            if validate_config(state["config"], allow_staging=True)["acme_environment"] == "staging":
+                self.state_label.set("Настроен тестовый адрес: " + public_panel_url(validate_config(state["config"], allow_staging=True))
                     + ". Тестовый сертификат, доступность не подтверждена.")
             else:
-                self.state_label.set("Настроен адрес: " + public_panel_url(state["config"]) + ". Доступность и сертификат ещё не проверены.")
+                self.state_label.set("Настроен адрес: " + public_panel_url(validate_config(state["config"], allow_staging=True)) + ". Доступность и сертификат ещё не проверены.")
         else:
             self.state_label.set("Публичный HTTPS отключён. Панель доступна через SSH-подключение.")
 
-    def open_site(self):
+    def open_site(self) -> None:
         if self.confirmed_url and not self.busy and not self.closed and not self.close_requested:
             webbrowser.open(self.confirmed_url)
 
-    def close(self):
+    def close(self) -> None:
         if self.closed:
             return
         self.close_requested = True
         self.preview = self.confirmed_url = None
         if self.busy:
-            self.rpc.cancel()
+            if self.rpc is not None:
+                self.rpc.cancel()
             self.status.set("Останавливаем SSH-подключение. Изменение могло завершиться; при следующем запуске повторите проверку.")
             self._controls()
         else:
             self._finish()
 
-    def _finish(self):
+    def _finish(self) -> None:
         if self.closed:
             return
         self.closed = True
@@ -312,7 +329,7 @@ class PublicWebDialog:
         self.window.destroy()
         self.on_closed()
 
-    def pump(self):
+    def pump(self) -> None:
         self._pump_after = None
         if self.closed:
             return
@@ -322,44 +339,48 @@ class PublicWebDialog:
                 continue
             if kind == "progress":
                 if not self.close_requested:
-                    self.status.set(value)
+                    self.status.set(cast(str, value))
                 continue
             if kind == "state":
                 if not self.close_requested:
-                    self._accept_state(value)
+                    self._accept_state(cast(PublicWebReply, value))
                 continue
             self.busy = False
             if self.close_requested:
                 self._finish()
                 return
-            action, result = value
+            action, reply = cast(tuple[str, object], value)
             if kind == "error":
                 self.preview = self.confirmed_url = None
-                self.status.set(result + " Нажмите «Проверить», прежде чем повторять действие.")
+                self.status.set(cast(str, reply) + " Нажмите «Проверить», прежде чем повторять действие.")
             elif action == "status":
+                result = cast(PublicWebReply, reply)
                 if result["enabled"]:
-                    self.address.set(result["config"]["address"])
-                    self.panel_path.set(result["config"].get("panel_path", DEFAULT_PANEL_PATH))
-                    self.root_behavior.set(ROOT_LABELS[result["config"].get("root_behavior", "panel")])
+                    self.address.set(validate_config(result["config"], allow_staging=True)["address"])
+                    self.panel_path.set(validate_config(result["config"], allow_staging=True).get("panel_path", DEFAULT_PANEL_PATH))
+                    self.root_behavior.set(ROOT_LABELS[validate_config(result["config"], allow_staging=True).get("root_behavior", "panel")])
                 self._accept_state(result)
                 self.status.set("Сохранённые настройки прочитаны. Укажите адрес и нажмите «Проверить».")
             elif action == "check":
+                result = cast(PublicWebReply, reply)
                 self.preview = result
-                self._show(f"Адрес панели: {public_panel_url(result['config'])}\n"
-                    f"Корень сайта: {ROOT_LABELS[result['config']['root_behavior']]}\n\n"
+                self._show(f"Адрес панели: {public_panel_url(validate_config(result['config'], allow_staging=True))}\n"
+                    f"Корень сайта: {ROOT_LABELS[validate_config(result['config'], allow_staging=True)['root_behavior']]}\n\n"
                     "Будут опубликованы порты 80 и 443 существующей Web-панели. "
                     "Вход по SSH и учётной записи панели остаётся защищён.\n\n"
                     "Сертификат пока не проверен: его выдача и проверка выполняются при включении.\n\n"
                     f"SHA-256 серверного пакета:\n{result['source_manifest_sha256']}")
                 self.status.set("Адрес и установка проверены. Просмотрите план и нажмите «Включить HTTPS».")
             elif action == "apply":
+                result = cast(PublicWebReply, reply)
                 self._accept_state({"protocol": 1, "ok": True, "enabled": True,
-                    "config": result["config"], "expected_state_sha256": result["expected_state_sha256"]})
-                self.confirmed_url = public_panel_url(result["config"])
+                    "config": validate_config(result["config"], allow_staging=True), "expected_state_sha256": result["expected_state_sha256"]})
+                self.confirmed_url = public_panel_url(validate_config(result["config"], allow_staging=True))
                 self.state_label.set("HTTPS проверен: " + self.confirmed_url)
                 self.status.set("Публичная панель и доверенный сертификат проверены. Откройте эту ссылку на телефоне.")
                 self._show(self.confirmed_url + "\n\nВ панели нажмите «Сделать приложением», чтобы добавить её на экран телефона.")
             elif action == "disable":
+                result = cast(PublicWebReply, reply)
                 self._accept_state({"protocol": 1, "ok": True, "enabled": False,
                                     "config": None, "expected_state_sha256": None})
                 self._show("")

@@ -4,8 +4,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 import queue
 import threading
 import tkinter as tk
@@ -18,7 +23,7 @@ from .server_timer import ServerTimerStatus
 
 
 class HubOnlyUpdateDialog:
-    def __init__(self, root, theme, options, on_closed, *, approved_sha256: str | None):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_sha256: str | None) -> None:
         self.root, self.theme, self.options, self.on_closed = root, theme, options, on_closed
         self.approved_sha256 = approved_sha256
         self.controller: HubOnlyUpdateController | None = None
@@ -127,7 +132,7 @@ class HubOnlyUpdateDialog:
                 progress=lambda text: self.events.put(('progress', text)))
         return self.controller
 
-    def _start(self, operation: str, action) -> None:
+    def _start(self, operation: str, action: Callable[[], object]) -> None:
         if self.busy:
             return
         self._set_busy(True)
@@ -215,7 +220,7 @@ class HubOnlyUpdateDialog:
             if event == 'progress':
                 self.status.set(str(payload))
             elif event == 'result':
-                operation, result = payload
+                operation, result = cast(tuple[str, object], payload)
                 if isinstance(result, HubOnlyPreview):
                     self.preview_result = result
                     self._show(

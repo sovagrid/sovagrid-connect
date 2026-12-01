@@ -4,6 +4,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from .theme import ThemeManager
+from .core import ConnectionOptions
+
 import queue
 import threading
 import tkinter as tk
@@ -35,8 +39,8 @@ SETTINGS_ACCESS_REASONS = {
 
 
 class _Dialog:
-    def __init__(self, root, theme, options, on_closed, *, approved_manifest_sha256,
-                 title, heading, description):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_manifest_sha256: str | tuple[str, ...] | None,
+                 title: str, heading: str, description: str) -> None:
         self.root, self.theme, self.options, self.on_closed = root, theme, options, on_closed
         self.approved_manifest_sha256 = approved_manifest_sha256
         self.controller: VpnSetupController | None = None
@@ -92,10 +96,10 @@ class _Dialog:
         self.details.insert("1.0", text)
         self.details.configure(state="disabled")
 
-    def _run(self, kind: str, operation) -> None:
+    def _run(self, kind: str, operation: Callable[[], object]) -> None:
         self.busy = True
         self._controls()
-        def worker():
+        def worker() -> None:
             try:
                 self.events.put((kind, operation()))
             except Exception as exc:
@@ -136,7 +140,7 @@ class _Dialog:
 
 
 class RoutingDialog(_Dialog):
-    def __init__(self, root, theme, options, on_closed, *, approved_manifest_sha256):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_manifest_sha256: str | tuple[str, ...] | None) -> None:
         super().__init__(root, theme, options, on_closed,
                          approved_manifest_sha256=approved_manifest_sha256,
                          title="Полный маршрут WireGuard",
@@ -167,7 +171,7 @@ class RoutingDialog(_Dialog):
         self.dependency = None
         self._show("")
 
-    def _changed(self, _event=None) -> None:
+    def _changed(self, _event: object=None) -> None:
         self._invalidate()
         self.status.set("Инстанс изменён. Проверьте его снова.")
         self._controls()
@@ -289,7 +293,7 @@ class RoutingDialog(_Dialog):
 class AmneziaSettingsPlanForm:
     """Public numeric inputs only; checking the plan never writes VPN settings."""
 
-    def __init__(self, owner: "AmneziaDialog", preview: AmneziaSettingsPreview):
+    def __init__(self, owner: AmneziaDialog, preview: AmneziaSettingsPreview) -> None:
         self.owner, self.preview = owner, preview
         self.window = tk.Toplevel(owner.window)
         self.window.title("План параметров AWG3 · SovaGrid Connect")
@@ -356,7 +360,7 @@ class AmneziaSettingsPlanForm:
 
 
 class AmneziaDialog(_Dialog):
-    def __init__(self, root, theme, options, on_closed, *, approved_manifest_sha256):
+    def __init__(self, root: tk.Tk | tk.Toplevel, theme: ThemeManager, options: ConnectionOptions, on_closed: Callable[[], None], *, approved_manifest_sha256: str | tuple[str, ...] | None) -> None:
         super().__init__(root, theme, options, on_closed,
                          approved_manifest_sha256=approved_manifest_sha256,
                          title="Amnezia peer broker",
@@ -422,7 +426,7 @@ class AmneziaDialog(_Dialog):
         self.settings_access = None
         self._show("")
 
-    def _changed(self, _event=None) -> None:
+    def _changed(self, _event: object=None) -> None:
         self._invalidate()
         self.target_label.configure(text=TARGET_LABELS.get(self.target.get(), ""))
         self.status.set("Цель изменилась. Проверьте её снова.")
