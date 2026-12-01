@@ -991,7 +991,7 @@ class Launcher:
             self.values["port"].set(str(reverse_port))
         self._refresh_ssh_route_summary()
 
-    def _refresh_ssh_route_summary(self, *_args) -> None:
+    def _refresh_ssh_route_summary(self, *_args: object) -> None:
         self.ssh_route_summary.set(preview_ssh_route(
             self.ssh_hops, self.values["host"].get(), self.values["port"].get()
         ))
